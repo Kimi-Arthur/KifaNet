@@ -11,6 +11,7 @@ using System.Text;
 using System.Threading;
 using Kifa.Service;
 using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 using Newtonsoft.Json.Serialization;
 using NLog;
 
@@ -199,19 +200,19 @@ public partial class KifaServiceJsonClient<TDataModel> : BaseKifaServiceClient<T
             while (true) {
                 string targetId;
                 using (AcquireLock(id)) {
-                    data = Retrieve(id);
+                    data = Retrieve(id, allowPartial: true, out var recovered);
                     if (data?.Metadata?.Linking?.Target is { } linkedTargetId) {
                         targetId = linkedTargetId;
                     } else {
-                        data = FillTarget(data, id, options);
+                        data = FillTarget(data, id, options, recovered);
                         break;
                     }
                 }
 
                 using (AcquireLock(targetId)) {
-                    var target = Retrieve(targetId);
+                    var target = Retrieve(targetId, allowPartial: true, out var recovered);
                     if (HasLink(target, id)) {
-                        target = FillTarget(target, targetId, options);
+                        target = FillTarget(target, targetId, options, recovered);
                         ApplyLinkView(target, id, targetId);
                         data = target;
                         break;
@@ -278,7 +279,7 @@ public partial class KifaServiceJsonClient<TDataModel> : BaseKifaServiceClient<T
     // true -> rewrite needed.
     // `forceFill` runs Fill() even if the item is still fresh, e.g. when an update changed its content.
     bool Fill([NotNullWhen(true)] ref TDataModel? data, string? id = null,
-        KifaDataOptions? options = null, bool forceFill = false) {
+        KifaDataOptions? options = null, bool forceFill = false, bool recovered = false) {
         var candidate = data ?? new TDataModel {
             Id = id
         };
@@ -301,7 +302,7 @@ public partial class KifaServiceJsonClient<TDataModel> : BaseKifaServiceClient<T
 
         // Input always runs Fill(): the model decides what to do with it, and Version only moves
         // if the resulting content differs from what is stored.
-        if (refresh || full || forceFill || input != null || data.NeedRefresh()) {
+        if (refresh || full || forceFill || recovered || input != null || data.NeedRefresh()) {
             var isNewItem = data.Metadata?.Version == null;
             var now = DateTimeOffset.UtcNow;
 
@@ -314,7 +315,7 @@ public partial class KifaServiceJsonClient<TDataModel> : BaseKifaServiceClient<T
                 if (originalContent != null) {
                     Logger.Error(
                         $"Cannot link {ModelId}/{data.Id} to {ex.TargetId} as {data.Id} ({originalContent.RealId}) already exists.");
-                    data = originalContent;
+                    data = recovered ? null : originalContent;
                     return false;
                 }
 
@@ -336,10 +337,15 @@ public partial class KifaServiceJsonClient<TDataModel> : BaseKifaServiceClient<T
                 // New data is written in Get/Link. No need to save more.
                 return false;
             } catch (NoNeedToFillException) {
-                data = originalContent;
+                data = recovered ? null : originalContent;
                 return false;
             } catch (DataNotFoundException ex) {
                 Logger.Warn(ex, $"{ModelId}/{data.Id} was not found upstream.");
+                if (recovered) {
+                    data = null;
+                    return false;
+                }
+
                 data = originalContent ?? new TDataModel {
                     Id = id
                 };
@@ -358,11 +364,11 @@ public partial class KifaServiceJsonClient<TDataModel> : BaseKifaServiceClient<T
                 return true;
             } catch (FailedToFillException ex) {
                 Logger.Warn(ex, $"Failed to fill {ModelId}/{data.Id} during process.");
-                data = originalContent;
+                data = recovered ? null : originalContent;
                 return false;
             } catch (Exception ex) {
                 Logger.Error(ex, $"Failed to fill {ModelId}/{data.Id} with an unexpected error.");
-                data = originalContent;
+                data = recovered ? null : originalContent;
                 return false;
             }
 
@@ -384,16 +390,20 @@ public partial class KifaServiceJsonClient<TDataModel> : BaseKifaServiceClient<T
         return false;
     }
 
-    TDataModel? Retrieve(string id) {
+    TDataModel? Retrieve(string id) => Retrieve(id, allowPartial: false, out _);
+
+    TDataModel? Retrieve(string id, bool allowPartial, out bool recovered) {
         Logger.Trace($"Get {ModelId}/{id}");
-        var data = Read(id);
+        var data = Read(id, checkId: true, language: null, allowPartial: allowPartial,
+            recovered: out recovered);
         if (data == null) {
             return null;
         }
 
         if (data.Metadata?.Linking?.Target != null) {
             var target = data.Metadata.Linking.Target;
-            data = Read(target);
+            data = Read(target, checkId: true, language: null, allowPartial: allowPartial,
+                recovered: out recovered);
             if (data == null ||
                 (data.Metadata?.Linking?.Links?.Contains(id) != true &&
                  data.Metadata?.Linking?.VirtualLinks?.Contains(id) != true)) {
@@ -633,8 +643,9 @@ public partial class KifaServiceJsonClient<TDataModel> : BaseKifaServiceClient<T
         WriteTarget(data);
     }
 
-    TDataModel? FillTarget(TDataModel? data, string id, KifaDataOptions? options) {
-        if (Fill(ref data, id, options)) {
+    TDataModel? FillTarget(TDataModel? data, string id, KifaDataOptions? options,
+        bool recovered = false) {
+        if (Fill(ref data, id, options, forceFill: recovered, recovered: recovered)) {
             WriteTarget(data);
         } else if (options?.Rewrite == true && data != null) {
             var rawData = ReadRaw(data.RealId);
@@ -857,7 +868,12 @@ public partial class KifaServiceJsonClient<TDataModel> : BaseKifaServiceClient<T
         }
     }
 
-    TDataModel? Read(string id, bool checkId = true, Language? language = null) {
+    TDataModel? Read(string id, bool checkId = true, Language? language = null)
+        => Read(id, checkId, language, allowPartial: false, out _);
+
+    TDataModel? Read(string id, bool checkId, Language? language, bool allowPartial,
+        out bool recovered) {
+        recovered = false;
         var rawData = ReadRaw(id);
         Logger.Trace($"Read {id}");
         Logger.Notice(() => $"{rawData ?? "null"}");
@@ -869,7 +885,16 @@ public partial class KifaServiceJsonClient<TDataModel> : BaseKifaServiceClient<T
             // Using FromJson (Default settings) instead of FromDiskJson allows legacy files that
             // still have external properties embedded directly in the JSON to be read into the model
             // so they can be migrated and extracted into separate files on rewrite.
-            var data = rawData.FromJson<TDataModel>().Checked();
+            TDataModel data;
+            try {
+                data = rawData.FromJson<TDataModel>().Checked();
+            } catch (JsonException) when (allowPartial &&
+                                          new TDataModel().RefreshInterval !=
+                                          RefreshIntervals.None) {
+                data = ReadPartialForRefresh(rawData, id);
+                recovered = true;
+            }
+
             if (checkId ? data.Id != id : data.Id?.Trim('/') != id.Trim('/')) {
                 throw new DataCorruptedException(
                     $"Data ID {data.Id} does not match requested ID {id}.");
@@ -884,6 +909,86 @@ public partial class KifaServiceJsonClient<TDataModel> : BaseKifaServiceClient<T
         } catch (JsonReaderException ex) {
             Logger.Error(ex, $"Failed to read {ModelId}/{id}");
             throw;
+        }
+    }
+
+    static readonly HashSet<string> ProtectedMetadataFields = new(StringComparer.OrdinalIgnoreCase) {
+        "linking",
+        "overrides",
+        "translations",
+        "translated",
+        "decisions"
+    };
+
+    static bool IsProtectedRecoveryPath(string? path) {
+        if (string.IsNullOrEmpty(path) ||
+            path.Equals("id", StringComparison.OrdinalIgnoreCase) ||
+            path.Equals("$metadata", StringComparison.OrdinalIgnoreCase)) {
+            return true;
+        }
+
+        const string metadataPrefix = "$metadata.";
+        if (!path.StartsWith(metadataPrefix, StringComparison.OrdinalIgnoreCase)) {
+            return false;
+        }
+
+        var rest = path[metadataPrefix.Length..];
+        var sepIdx = rest.IndexOfAny(['.', '[']);
+        var fieldName = sepIdx >= 0 ? rest[..sepIdx] : rest;
+        return ProtectedMetadataFields.Contains(fieldName);
+    }
+
+    TDataModel ReadPartialForRefresh(string rawData, string id) {
+        // Validate JSON syntax, id, and $metadata object shape strictly — never skip errors in
+        // id or structural/user-owned $metadata fields (linking, overrides, translations, decisions).
+        var jObj = JObject.Parse(rawData);
+        if (jObj["id"]?.Type != JTokenType.String) {
+            throw new JsonSerializationException($"Missing or invalid 'id' in {ModelId}/{id}.");
+        }
+
+        if (jObj["$metadata"] is { Type: not JTokenType.Null and not JTokenType.Object }) {
+            throw new JsonSerializationException($"Invalid '$metadata' in {ModelId}/{id}.");
+        }
+
+        var serializer = JsonSerializer.Create(KifaJsonSerializerSettings.Default);
+        var skippedPaths = new List<string>();
+
+        while (true) {
+            try {
+                var data = jObj.ToObject<TDataModel>(serializer)
+                    ?? throw new JsonSerializationException(
+                        $"Failed to partially deserialize {ModelId}/{id}.");
+                Logger.Warn(
+                    $"Partially deserialized {ModelId}/{id} for forced refresh; skipped incompatible path(s): {string.Join(", ", skippedPaths.Distinct())}");
+                return data;
+            } catch (JsonException ex) {
+                var path = ex switch {
+                    JsonSerializationException jse => jse.Path,
+                    JsonReaderException jre => jre.Path,
+                    _ => null
+                };
+                if (IsProtectedRecoveryPath(path)) {
+                    throw;
+                }
+
+                var token = jObj.SelectToken(path!);
+                if (token == null) {
+                    throw;
+                }
+
+                // If an array element fails, prune the enclosing array property (if any) in one
+                // step instead of looping once per element on large arrays.
+                if (token.Parent is JArray array && array.Parent is JProperty arrayProp) {
+                    skippedPaths.Add(arrayProp.Path);
+                    arrayProp.Remove();
+                } else if (token.Parent is JProperty prop) {
+                    skippedPaths.Add(path!);
+                    prop.Remove();
+                } else {
+                    skippedPaths.Add(path!);
+                    token.Remove();
+                }
+            }
         }
     }
 
