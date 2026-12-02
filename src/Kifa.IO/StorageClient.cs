@@ -49,6 +49,11 @@ public abstract class StorageClient : IDisposable {
 
     public virtual ulong? GetFileRefCount(string path) => null;
 
+    public virtual DateTime? GetLastModified(string path) => null;
+
+    public virtual void SetLastModified(string path, DateTime lastModified) {
+    }
+
     public abstract string Type { get; }
 
     public abstract string Id { get; }

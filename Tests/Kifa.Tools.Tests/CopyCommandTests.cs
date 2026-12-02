@@ -477,6 +477,44 @@ public class CopyCommandTests : IDisposable {
         Assert.Contains(potential, f => f.Path == "/pot_test/@registered_locally.txt");
     }
 
+    [Fact]
+    public void Execute_CrossDeviceCopy_RestoresLastModified() {
+        var dev2Dir = Path
+            .GetFullPath(Path.Combine(Path.GetTempPath(), $"kifa_copy_dev2_{Guid.NewGuid()}"))
+            .Replace('\\', '/');
+        Directory.CreateDirectory(dev2Dir);
+        FileStorageClient.ServerConfigs["copy_test_dev2"] = new ServerConfig {
+            Prefix = dev2Dir
+        };
+
+        try {
+            var sourcePath = $"{tempDir}/save_a.dat";
+            var destPath = $"{dev2Dir}/save_b.dat";
+            File.WriteAllText(sourcePath, "save-payload");
+            var expectedTime = new DateTime(2022, 8, 15, 19, 45, 12, DateTimeKind.Utc);
+            File.SetLastWriteTimeUtc(sourcePath, expectedTime);
+
+            var sourceFile = new KifaFile(sourcePath);
+            Assert.Equal(KifaActionStatus.OK, sourceFile.Add().Status);
+            Assert.Equal(KifaActionStatus.OK, sourceFile.RecordLastModified().Status);
+
+            var cmd = new CopyCommand {
+                Files = [sourcePath, destPath],
+                AutoConfirmDefault = true
+            };
+            var exitCode = cmd.Execute();
+
+            Assert.Equal(0, exitCode);
+            Assert.True(File.Exists(destPath));
+            Assert.Equal(expectedTime, new FileInfo(destPath).LastWriteTimeUtc.Clone());
+        } finally {
+            FileStorageClient.ServerConfigs.Remove("copy_test_dev2");
+            if (Directory.Exists(dev2Dir)) {
+                Directory.Delete(dev2Dir, recursive: true);
+            }
+        }
+    }
+
     class TestFileInformationServiceClient : BaseKifaServiceClient<FileInformation>,
         FileInformationServiceClient {
         readonly Dictionary<string, FileInformation> data = new();
@@ -513,6 +551,7 @@ public class CopyCommandTests : IDisposable {
                 if (item.BlockSha256 != null) existing.BlockSha256 = item.BlockSha256;
                 if (item.Size != null) existing.Size = item.Size;
                 if (item.EncryptionKey != null) existing.EncryptionKey = item.EncryptionKey;
+                if (item.LastModified != null) existing.LastModified = item.LastModified;
                 if (item.Locations != null) {
                     existing.Locations ??= new();
                     foreach (var loc in item.Locations) {

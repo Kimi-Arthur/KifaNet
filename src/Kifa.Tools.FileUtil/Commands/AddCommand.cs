@@ -35,6 +35,9 @@ public class AddCommand : KifaCommand {
     [Option('S', "show-size", HelpText = "Show size for each file and total size (can be slow).")]
     public bool ShowSize { get; set; } = false;
 
+    [Option('M', "save-time", HelpText = "Record file modification time in FileInformation.")]
+    public bool SaveTime { get; set; } = false;
+
     public override int Execute(KifaTask? task = null) {
         var files = KifaFile.FindExistingFiles(FileNames, shouldIgnoreFiles: !IncludeAll);
         var selected = SelectMany(files,
@@ -83,6 +86,16 @@ public class AddCommand : KifaCommand {
         Logger.Info($"Add {file}");
         var result = file.Add(QuickMode ? null : ForceRecheck,
             confirmPrompt: (prompt, suggested) => Confirm(prompt, suggested));
+        if (SaveTime && result.IsAcceptable) {
+            var timeResult =
+                file.RecordLastModified((prompt, suggested) => Confirm(prompt, suggested));
+            if (!timeResult.IsAcceptable || timeResult.Status == KifaActionStatus.Warning) {
+                result = result.Status == KifaActionStatus.Warning
+                    ? KifaActionResult.Warning($"{result.Message} {timeResult.Message}")
+                    : timeResult;
+            }
+        }
+
         if (MirrorHost != null && !KeepMirror) {
             file.RemoveLocalMirrorFile();
         }

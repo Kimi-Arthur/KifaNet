@@ -169,6 +169,84 @@ public class GetCommandTests : IDisposable {
         Assert.Equal("google,swiss", ((Parsed<GetCommand>) result6).Value.AllowedClients);
     }
 
+    [Fact]
+    public void GetFile_CrossDevice_WithLastModified_RestoresTimestampAndUpdatesFileIdInfo() {
+        var dev1Dir = $"{tempDir}/dev1";
+        var dev2Dir = $"{tempDir}/dev2";
+        var sourcePath = $"{dev1Dir}/save.dat";
+        var destPath = $"{dev2Dir}/save.dat";
+        File.WriteAllText(sourcePath, "save-bytes");
+        var expectedTime = new DateTime(2023, 6, 24, 10, 52, 48, DateTimeKind.Utc);
+        File.SetLastWriteTimeUtc(sourcePath, expectedTime);
+
+        var sourceFile = new KifaFile(sourcePath);
+        Assert.Equal(KifaActionStatus.OK, sourceFile.Add().Status);
+        Assert.Equal(KifaActionStatus.OK, sourceFile.RecordLastModified().Status);
+
+        var destFile = new KifaFile(destPath);
+        var result = new GetCommand().GetFile(destFile);
+
+        Assert.Equal(KifaActionStatus.OK, result.Status);
+        Assert.Equal(expectedTime, new FileInfo(destPath).LastWriteTimeUtc.Clone());
+        if (destFile.FileId != null) {
+            var destIdInfo = FileIdInfo.Client.Get(destFile.FileId);
+            Assert.NotNull(destIdInfo);
+            Assert.Equal(expectedTime, destIdInfo!.LastModified);
+        }
+
+        // Subsequent re-check should succeed without FileIdInfo timestamp mismatch.
+        var recheckFile = new KifaFile(destPath);
+        Assert.Equal(KifaActionStatus.OK, recheckFile.Add().Status);
+    }
+
+    [Fact]
+    public void GetFile_SameCellHardLink_WithLastModified_AppliesTimestampToDisk() {
+        var dev1Dir = $"{tempDir}/dev1";
+        var sourcePath = $"{dev1Dir}/source_hl.dat";
+        var destPath = $"{dev1Dir}/dest_hl.dat";
+        File.WriteAllText(sourcePath, "hardlink-content");
+        var wrongTime = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        File.SetLastWriteTimeUtc(sourcePath, wrongTime);
+
+        var sourceFile = new KifaFile(sourcePath);
+        Assert.Equal(KifaActionStatus.OK, sourceFile.Add().Status);
+
+        // Simulate backfilling true LastModified metadata after initial registration.
+        var trueTime = new DateTime(2021, 9, 12, 14, 20, 0, DateTimeKind.Utc);
+        FileInformation.Client.Update(new FileInformation {
+            Id = sourceFile.Id,
+            LastModified = trueTime
+        });
+
+        var destFile = new KifaFile(destPath);
+        FileInformation.Client.Link(sourceFile.Id, destFile.Id);
+
+        var result = new GetCommand().GetFile(destFile);
+
+        Assert.Equal(KifaActionStatus.OK, result.Status);
+        Assert.Equal(trueTime, new FileInfo(destPath).LastWriteTimeUtc.Clone());
+    }
+
+    [Fact]
+    public void GetFile_WithoutLastModified_SucceedsNormally() {
+        var dev1Dir = $"{tempDir}/dev1";
+        var dev2Dir = $"{tempDir}/dev2";
+        var sourcePath = $"{dev1Dir}/no_time.dat";
+        var destPath = $"{dev2Dir}/no_time.dat";
+        File.WriteAllText(sourcePath, "no-time-content");
+
+        var sourceFile = new KifaFile(sourcePath);
+        Assert.Equal(KifaActionStatus.OK, sourceFile.Add().Status);
+        Assert.Null(FileInformation.Client.Get(sourceFile.Id)?.LastModified);
+
+        var destFile = new KifaFile(destPath);
+        var result = new GetCommand().GetFile(destFile);
+
+        Assert.Equal(KifaActionStatus.OK, result.Status);
+        Assert.True(File.Exists(destPath));
+        Assert.Null(FileInformation.Client.Get(destFile.Id)?.LastModified);
+    }
+
     class TestFileInformationServiceClient : BaseKifaServiceClient<FileInformation>,
         FileInformationServiceClient {
         readonly Dictionary<string, FileInformation> data = new();
@@ -199,6 +277,7 @@ public class GetCommandTests : IDisposable {
                 if (item.BlockSha256 != null) existing.BlockSha256 = item.BlockSha256;
                 if (item.Size != null) existing.Size = item.Size;
                 if (item.EncryptionKey != null) existing.EncryptionKey = item.EncryptionKey;
+                if (item.LastModified != null) existing.LastModified = item.LastModified;
                 if (item.Locations != null) {
                     existing.Locations ??= new();
                     foreach (var loc in item.Locations) {

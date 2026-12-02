@@ -63,6 +63,24 @@ public class AddCommandTests : IDisposable {
     }
 
     [Fact]
+    public void CommandLineParser_WithoutOptionM_SetsSaveTimeFalse() {
+        var result = Parser.Default.ParseArguments<AddCommand>(new[] { "file1.txt" });
+        result.Tag.Should().Be(ParserResultType.Parsed);
+        var parsed = ((Parsed<AddCommand>) result).Value;
+        parsed.SaveTime.Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData("-M")]
+    [InlineData("--save-time")]
+    public void CommandLineParser_WithOptionM_SetsSaveTimeTrue(string option) {
+        var result = Parser.Default.ParseArguments<AddCommand>(new[] { option, "file1.txt" });
+        result.Tag.Should().Be(ParserResultType.Parsed);
+        var parsed = ((Parsed<AddCommand>) result).Value;
+        parsed.SaveTime.Should().BeTrue();
+    }
+
+    [Fact]
     public void FindFiles_WithoutIncludeAll_IgnoresUnregisteredAndIncludesRegisteredIgnoredFiles() {
         var subDir = $"{tempDir}/source";
         Directory.CreateDirectory(subDir);

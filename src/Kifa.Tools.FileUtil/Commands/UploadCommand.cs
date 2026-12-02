@@ -45,6 +45,9 @@ public class UploadCommand : KifaCommand {
     [Option('S', "show-size", HelpText = "Show size for each file and total size (can be slow).")]
     public bool ShowSize { get; set; } = false;
 
+    [Option('M', "save-time", HelpText = "Record file modification time in FileInformation.")]
+    public bool SaveTime { get; set; } = false;
+
     public override int Execute(KifaTask? task = null) {
         var targetsFromFlag = Targets.Split(",", StringSplitOptions.RemoveEmptyEntries).ToList();
 
@@ -71,7 +74,8 @@ public class UploadCommand : KifaCommand {
             // duplicate uploads if earlier items in the batch updated or linked file information.
             ExecuteItem(file.ToString(),
                 () => new KifaFile(file.ToString()).Upload(targets, DeleteSource, UseCache,
-                    DownloadLocal, QuickMode, true, (prompt, suggested) => Confirm(prompt, suggested)));
+                    DownloadLocal, QuickMode, true, (prompt, suggested) => Confirm(prompt, suggested),
+                    SaveTime));
         }
 
         var pendingResults = PopPendingResults();
@@ -115,7 +119,7 @@ public class UploadCommand : KifaCommand {
                         var pass2Result = new KifaFile(file).Upload(
                             pendingTargets.Count > 0 ? pendingTargets : targets, DeleteSource,
                             UseCache, DownloadLocal, QuickMode, false,
-                            (prompt, suggested) => Confirm(prompt, suggested));
+                            (prompt, suggested) => Confirm(prompt, suggested), SaveTime);
 
                         if (pass2Result is KifaBatchActionResult pass2BatchResult) {
                             foreach (var (item, itemResult) in pass2BatchResult.Results) {
@@ -135,7 +139,7 @@ public class UploadCommand : KifaCommand {
 
                     return new KifaFile(file).Upload(targets, DeleteSource, UseCache,
                         DownloadLocal, QuickMode, false,
-                        (prompt, suggested) => Confirm(prompt, suggested));
+                        (prompt, suggested) => Confirm(prompt, suggested), SaveTime);
                 });
             }
         }

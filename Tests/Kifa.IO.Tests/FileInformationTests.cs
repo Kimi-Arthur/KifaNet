@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Text;
+using Kifa.IO.StorageClients;
 using Xunit;
 
 namespace Kifa.IO.Tests;
@@ -151,5 +152,55 @@ public class FileInformationTests {
             FileInformation.GetId("google:good/$/8A863B145DC6E4ED7AC41C08F7536C476EBAC7509E028ED2B49F8BD5A3562B9F.v1"));
         Assert.Equal("/$/md5/E1/B8/E1B849F9631FFC1829B2E31402373E3C",
             FileInformation.GetId("google:good/$/E1B849F9631FFC1829B2E31402373E3C.v1"));
+    }
+
+    [Fact]
+    public void LastModifiedSerializationAndComparisonTest() {
+        var encoding = new UTF8Encoding();
+        var infoWithoutTime = FileInformation.GetInformation(
+            new MemoryStream(encoding.GetBytes("Test1")), FileProperties.AllVerifiable);
+        Assert.DoesNotContain("last_modified", infoWithoutTime.ToJson());
+
+        var mtime = new DateTime(2024, 5, 1, 12, 30, 45, DateTimeKind.Utc);
+        var infoWithTime = FileInformation.GetInformation(
+            new MemoryStream(encoding.GetBytes("Test1")), FileProperties.AllVerifiable);
+        infoWithTime.LastModified = mtime;
+
+        var json = infoWithTime.ToJson();
+        Assert.Contains("\"last_modified\":\"2024-05-01 12:30:45.000000\"", json);
+        var roundtrip = json.FromJson<FileInformation>();
+        Assert.Equal(mtime, roundtrip?.LastModified);
+
+        Assert.Equal(FileProperties.None,
+            infoWithoutTime.CompareProperties(infoWithTime, FileProperties.AllVerifiable));
+        Assert.Equal(infoWithoutTime.GetProperties(), infoWithTime.GetProperties());
+    }
+
+    [Fact]
+    public void FileStorageClientLastModifiedTest() {
+        var tempDir = Path
+            .GetFullPath(Path.Combine(Path.GetTempPath(), $"kifa_io_mtime_{Guid.NewGuid()}"))
+            .Replace('\\', '/');
+        var serverId = $"io_mtime_test_{Guid.NewGuid():N}";
+        Directory.CreateDirectory(tempDir);
+        FileStorageClient.ServerConfigs[serverId] = new ServerConfig {
+            Prefix = tempDir
+        };
+
+        try {
+            using var client = new FileStorageClient(serverId);
+            Assert.Null(client.GetLastModified("/missing.txt"));
+
+            File.WriteAllText($"{tempDir}/save.dat", "payload");
+            var expected = new DateTime(2023, 11, 20, 8, 15, 30, DateTimeKind.Utc);
+            client.SetLastModified("/save.dat", expected);
+
+            Assert.Equal(expected, client.GetLastModified("/save.dat"));
+        } finally {
+            FileStorageClient.ServerConfigs.Remove(serverId);
+            if (Directory.Exists(tempDir)) {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
     }
 }

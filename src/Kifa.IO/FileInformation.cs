@@ -70,6 +70,8 @@ public class FileInformation : DataModel, WithModelId<FileInformation> {
 
     public string? EncryptionKey { get; set; }
 
+    public DateTime? LastModified { get; set; }
+
     public SortedDictionary<string, DateTime?> Locations { get; set; } = new();
 
     public static string GetSha256VirtualId(string sha256)

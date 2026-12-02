@@ -976,6 +976,117 @@ public class KifaFileTests : IDisposable {
         Assert.False(file.Registered);
     }
 
+    [Fact]
+    public void RecordLastModified_WithoutCalling_LeavesLastModifiedNull() {
+        var path = $"{tempDir}/no_mtime.dat";
+        File.WriteAllText(path, "hello");
+        File.SetLastWriteTimeUtc(path, new DateTime(2022, 1, 2, 3, 4, 5, DateTimeKind.Utc));
+
+        var file = new KifaFile(path);
+        var result = file.Add();
+
+        Assert.Equal(KifaActionStatus.OK, result.Status);
+        Assert.Null(FileInformation.Client.Get(file.Id)?.LastModified);
+    }
+
+    [Fact]
+    public void RecordLastModified_UnregisteredFile_ReturnsErrorWithoutCreatingRecord() {
+        var path = $"{tempDir}/unregistered_mtime.dat";
+        File.WriteAllText(path, "unregistered");
+        File.SetLastWriteTimeUtc(path, new DateTime(2022, 2, 3, 4, 5, 6, DateTimeKind.Utc));
+
+        var file = new KifaFile(path);
+        var result = file.RecordLastModified();
+
+        Assert.Equal(KifaActionStatus.Error, result.Status);
+        Assert.Null(FileInformation.Client.Get(file.Id));
+    }
+
+    [Fact]
+    public void RecordLastModified_RecordsAndBackfillsAfterFastPaths() {
+        var path = $"{tempDir}/backfill_mtime.dat";
+        File.WriteAllText(path, "hello backfill");
+        var expected = new DateTime(2021, 5, 6, 7, 8, 9, DateTimeKind.Utc);
+        File.SetLastWriteTimeUtc(path, expected);
+
+        // Register initially without recording modification time.
+        var file1 = new KifaFile(path);
+        Assert.Equal(KifaActionStatus.OK, file1.Add().Status);
+        Assert.Null(FileInformation.Client.Get(file1.Id)?.LastModified);
+
+        // Quick-check Add followed by RecordLastModified backfills LastModified.
+        var file2 = new KifaFile(path);
+        Assert.Equal(KifaActionStatus.OK, file2.Add().Status);
+        Assert.Equal(KifaActionStatus.OK, file2.RecordLastModified().Status);
+        Assert.Equal(expected, FileInformation.Client.Get(file2.Id)?.LastModified);
+
+        // CheckedByFileId path followed by RecordLastModified backfills too.
+        var linkedCopyPath = $"{tempDir}/backfill_mtime_hl.dat";
+        var copyWithoutTime = new KifaFile(linkedCopyPath);
+        File.WriteAllText(linkedCopyPath, "hello backfill hl");
+        var expectedHl = new DateTime(2020, 4, 5, 6, 7, 8, DateTimeKind.Utc);
+        File.SetLastWriteTimeUtc(linkedCopyPath, expectedHl);
+        Assert.Equal(KifaActionStatus.OK, copyWithoutTime.Add().Status);
+        copyWithoutTime.Unregister();
+
+        var hitFileId = new KifaFile(linkedCopyPath);
+        Assert.Equal(KifaActionStatus.OK, hitFileId.Add().Status);
+        Assert.Equal(KifaActionStatus.OK, hitFileId.RecordLastModified().Status);
+        Assert.Equal(expectedHl, FileInformation.Client.Get(hitFileId.Id)?.LastModified);
+    }
+
+    [Fact]
+    public void RecordLastModified_WithConflictingLastModified_WarnsOrOverwritesWithConfirmPrompt() {
+        var path = $"{tempDir}/conflict_mtime.dat";
+        File.WriteAllText(path, "conflict content");
+        var firstTime = new DateTime(2020, 1, 1, 10, 0, 0, DateTimeKind.Utc);
+        File.SetLastWriteTimeUtc(path, firstTime);
+
+        var file1 = new KifaFile(path);
+        Assert.Equal(KifaActionStatus.OK, file1.Add().Status);
+        Assert.Equal(KifaActionStatus.OK, file1.RecordLastModified().Status);
+
+        var secondTime = new DateTime(2023, 2, 3, 11, 22, 33, DateTimeKind.Utc);
+        File.SetLastWriteTimeUtc(path, secondTime);
+
+        // Without confirmation (or declined), keep existing value and warn.
+        var file2 = new KifaFile(path);
+        Assert.Equal(KifaActionStatus.OK, file2.Add(shouldCheckKnown: true).Status);
+        var warnResult = file2.RecordLastModified((_, _) => false);
+        Assert.Equal(KifaActionStatus.Warning, warnResult.Status);
+        Assert.Contains("differs from existing LastModified", warnResult.Message);
+        Assert.Equal(firstTime, FileInformation.Client.Get(file2.Id)?.LastModified);
+
+        // Confirmed overwrite updates LastModified to new time.
+        var file3 = new KifaFile(path);
+        Assert.Equal(KifaActionStatus.OK, file3.Add(shouldCheckKnown: true).Status);
+        var okResult = file3.RecordLastModified((_, _) => true);
+        Assert.Equal(KifaActionStatus.OK, okResult.Status);
+        Assert.Equal(secondTime, FileInformation.Client.Get(file3.Id)?.LastModified);
+    }
+
+    [Fact]
+    public void Add_DuplicateSha256WithoutRecordLastModified_PreservesExistingLastModified() {
+        var path1 = $"{tempDir}/dup1.dat";
+        var path2 = $"{tempDir}/dup2.dat";
+        File.WriteAllText(path1, "identical-bytes");
+        File.WriteAllText(path2, "identical-bytes");
+
+        var t1 = new DateTime(2019, 7, 8, 9, 10, 11, DateTimeKind.Utc);
+        var t2 = new DateTime(2025, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        File.SetLastWriteTimeUtc(path1, t1);
+        File.SetLastWriteTimeUtc(path2, t2);
+
+        var file1 = new KifaFile(path1);
+        Assert.Equal(KifaActionStatus.OK, file1.Add().Status);
+        Assert.Equal(KifaActionStatus.OK, file1.RecordLastModified().Status);
+
+        var file2 = new KifaFile(path2);
+        Assert.Equal(KifaActionStatus.OK, file2.Add().Status);
+
+        Assert.Equal(t1, FileInformation.Client.Get(file2.Id)?.LastModified);
+    }
+
     class FakeFileInformationServiceClient : BaseKifaServiceClient<FileInformation>,
         FileInformationServiceClient {
         readonly Dictionary<string, FileInformation> data = new();
@@ -1035,7 +1146,65 @@ public class KifaFileTests : IDisposable {
         }
 
         public override KifaActionResult Update(FileInformation item) {
-            data[item.Id!] = item;
+            if (data.TryGetValue(item.Id!, out var existing)) {
+                if (item.Size != null) {
+                    existing.Size = item.Size;
+                }
+
+                if (item.Md5 != null) {
+                    existing.Md5 = item.Md5;
+                }
+
+                if (item.Sha1 != null) {
+                    existing.Sha1 = item.Sha1;
+                }
+
+                if (item.Sha256 != null) {
+                    existing.Sha256 = item.Sha256;
+                }
+
+                if (item.Crc32 != null) {
+                    existing.Crc32 = item.Crc32;
+                }
+
+                if (item.Adler32 != null) {
+                    existing.Adler32 = item.Adler32;
+                }
+
+                if (item.SliceMd5 != null) {
+                    existing.SliceMd5 = item.SliceMd5;
+                }
+
+                if (item.BlockMd5?.Count > 0) {
+                    existing.BlockMd5 = item.BlockMd5;
+                }
+
+                if (item.BlockSha1?.Count > 0) {
+                    existing.BlockSha1 = item.BlockSha1;
+                }
+
+                if (item.BlockSha256?.Count > 0) {
+                    existing.BlockSha256 = item.BlockSha256;
+                }
+
+                if (item.EncryptionKey != null) {
+                    existing.EncryptionKey = item.EncryptionKey;
+                }
+
+                if (item.LastModified != null) {
+                    existing.LastModified = item.LastModified;
+                }
+
+                if (item.Locations?.Count > 0) {
+                    existing.Locations ??= new();
+                    foreach (var loc in item.Locations) {
+                        existing.Locations[loc.Key] = loc.Value;
+                    }
+                }
+            } else {
+                data[item.Id!] = item;
+            }
+
             return KifaActionResult.Success();
         }
 

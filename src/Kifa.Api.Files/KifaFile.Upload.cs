@@ -19,7 +19,8 @@ public partial class KifaFile {
 
     public KifaActionResult Upload(List<CloudTarget> targets, bool deleteSource = false,
         bool useCache = false, bool downloadLocal = false, bool skipVerify = false,
-        bool skipRegistered = false, Func<string, bool, bool>? confirmPrompt = null) {
+        bool skipRegistered = false, Func<string, bool, bool>? confirmPrompt = null,
+        bool recordModifiedTime = false) {
         UseCache = useCache | downloadLocal;
 
         KifaActionResult addResult;
@@ -44,6 +45,13 @@ public partial class KifaFile {
         var result = new KifaBatchActionResult();
         if (addResult.Status == KifaActionStatus.Warning) {
             result.Add("check", addResult);
+        }
+
+        if (recordModifiedTime) {
+            var timeResult = RecordLastModified(confirmPrompt);
+            if (!timeResult.IsAcceptable || timeResult.Status == KifaActionStatus.Warning) {
+                result.Add("last_modified", timeResult);
+            }
         }
 
         result.AddRange(targets.Select(target => (target.ToString(),

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
+using CommandLine;
 using Kifa.Api.Files;
 using Kifa.IO;
 using Kifa.IO.StorageClients;
@@ -244,6 +245,62 @@ public class UploadCommandTests : IDisposable {
         Assert.Null(FileInformation.Client.Get("/folder/wrong_md5_upload_decline.txt"));
     }
 
+    [Theory]
+    [InlineData(new[] { "file.txt" }, false)]
+    [InlineData(new[] { "-M", "file.txt" }, true)]
+    [InlineData(new[] { "--save-time", "file.txt" }, true)]
+    public void CommandLineParser_SaveTimeOption_ParsesCorrectly(string[] args, bool expected) {
+        var result = Parser.Default.ParseArguments<UploadCommand>(args);
+        var parsed = Assert.IsType<Parsed<UploadCommand>>(result);
+        Assert.Equal(expected, parsed.Value.SaveTime);
+    }
+
+    [Fact]
+    public void Upload_LocalFileWithRecordModifiedTime_RecordsLastModified() {
+        var path = $"{tempDir}/local_upload.dat";
+        File.WriteAllText(path, "upload-payload");
+        var expected = new DateTime(2022, 11, 20, 12, 0, 0, DateTimeKind.Utc);
+        File.SetLastWriteTimeUtc(path, expected);
+
+        var file = new KifaFile(path);
+        var result = file.Upload(targets: [], recordModifiedTime: true);
+
+        Assert.True(result.IsAcceptable);
+        Assert.Equal(expected, FileInformation.Client.Get(file.Id)?.LastModified);
+    }
+
+    [Fact]
+    public void Upload_RemoteFileWithCacheAndRecordModifiedTime_DoesNotRecordMirrorTime() {
+        KifaFile.DefaultMirrorHost = "local:upload_test_temp";
+        var fakeRemote = new FakeRemoteStorageClient("baidu", "test_acc");
+        fakeRemote.AddFile("/folder/remote_no_mtime.txt", "Remote Content!");
+
+        var remoteFile = new KifaFile("baidu:test_acc/folder/remote_no_mtime.txt") {
+            Client = fakeRemote
+        };
+
+        var result = remoteFile.Upload(targets: [], useCache: true, recordModifiedTime: true);
+
+        Assert.True(result.IsAcceptable);
+        var info = FileInformation.Client.Get("/folder/remote_no_mtime.txt").Checked();
+        Assert.Null(info.LastModified);
+    }
+
+    [Fact]
+    public void Upload_LocalFileWithDeleteSourceAndRecordModifiedTime_RecordsBeforeDeleting() {
+        var path = $"{tempDir}/delete_after_upload.dat";
+        File.WriteAllText(path, "upload-and-delete");
+        var expected = new DateTime(2021, 3, 14, 15, 9, 26, DateTimeKind.Utc);
+        File.SetLastWriteTimeUtc(path, expected);
+
+        var file = new KifaFile(path);
+        var result = file.Upload(targets: [], deleteSource: true, recordModifiedTime: true);
+
+        Assert.Equal(KifaActionStatus.OK, result.Status);
+        Assert.False(File.Exists(path));
+        Assert.Equal(expected, FileInformation.Client.Get(file.Id)?.LastModified);
+    }
+
     class FakeRemoteStorageClient : StorageClient {
         readonly Dictionary<string, (byte[] bytes, string? md5)> files = new();
 
@@ -316,6 +373,7 @@ public class UploadCommandTests : IDisposable {
                 if (item.BlockSha256 != null) existing.BlockSha256 = item.BlockSha256;
                 if (item.Size != null) existing.Size = item.Size;
                 if (item.EncryptionKey != null) existing.EncryptionKey = item.EncryptionKey;
+                if (item.LastModified != null) existing.LastModified = item.LastModified;
                 if (item.Locations != null) {
                     existing.Locations ??= new();
                     foreach (var loc in item.Locations) {

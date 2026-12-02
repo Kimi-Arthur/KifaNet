@@ -337,4 +337,22 @@ public class FileStorageClient(string serverId) : StorageClient {
 
         return UnixFileInfo.GetRefCount(localPath);
     }
+
+    public override DateTime? GetLastModified(string path) {
+        var localPath = GetLocalPath(path);
+        if (!File.Exists(localPath)) {
+            return null;
+        }
+
+        return new FileInfo(localPath).LastWriteTimeUtc.Clone();
+    }
+
+    public override void SetLastModified(string path, DateTime lastModified) {
+        var localPath = GetLocalPath(path);
+        if (!File.Exists(localPath)) {
+            throw new FileNotFoundException($"File {localPath} is not found.");
+        }
+
+        File.SetLastWriteTimeUtc(localPath, lastModified);
+    }
 }

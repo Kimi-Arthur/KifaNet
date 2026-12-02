@@ -674,7 +674,11 @@ public partial class KifaFile : IComparable<KifaFile>, IEquatable<KifaFile>, IDi
                     }
 
                     linkSource.Copy(this);
+                    var modifiedTimeApplied = ApplyLastModified(info);
                     Register(true);
+                    if (modifiedTimeApplied) {
+                        RegisterFileIdInfo();
+                    }
                     return new KifaActionResult {
                         Status = KifaActionStatus.OK,
                         Message = $"Successfully got file through hard linking to {linkSource}."
@@ -716,6 +720,7 @@ public partial class KifaFile : IComparable<KifaFile>, IEquatable<KifaFile>, IDi
         source.Add();
 
         source.Copy(this);
+        ApplyLastModified(info);
 
         try {
             Logger.Debug($"Verify destination {this}...");
@@ -796,6 +801,7 @@ public partial class KifaFile : IComparable<KifaFile>, IEquatable<KifaFile>, IDi
         }
 
         Copy(localFile);
+        localFile.ApplyLastModified(FileInfo);
 
         try {
             Logger.Debug($"Verify destination {localFile}...");
@@ -1076,6 +1082,51 @@ public partial class KifaFile : IComparable<KifaFile>, IEquatable<KifaFile>, IDi
         return warningMessage != null
             ? KifaActionResult.Warning(warningMessage)
             : KifaActionResult.Success();
+    }
+
+    public KifaActionResult RecordLastModified(Func<string, bool, bool>? confirmPrompt = null) {
+        if (FileInfo?.Sha256 == null) {
+            return KifaActionResult.Error(
+                $"Cannot record LastModified for unregistered file {this}.");
+        }
+
+        var localLastModified = Client.GetLastModified(Path);
+        if (localLastModified == null || FileInfo.LastModified == localLastModified) {
+            return KifaActionResult.Success();
+        }
+
+        if (FileInfo.LastModified != null) {
+            var message =
+                $"LastModified ({localLastModified:O}) differs from existing LastModified ({FileInfo.LastModified:O}) for {this}.";
+            Logger.Warn(message);
+            if (confirmPrompt == null ||
+                !confirmPrompt.Invoke($"{message} Overwrite existing LastModified?", false)) {
+                return KifaActionResult.Warning(message);
+            }
+        }
+
+        FileInfoClient.Update(new FileInformation {
+            Id = Id,
+            LastModified = localLastModified
+        });
+        FileInfo.LastModified = localLastModified;
+        return KifaActionResult.Success();
+    }
+
+    bool ApplyLastModified(FileInformation? info) {
+        if (info?.LastModified == null || !IsLocal) {
+            return false;
+        }
+
+        var targetTime = info.LastModified.Value;
+        if (Client.GetLastModified(Path) == targetTime) {
+            return false;
+        }
+
+        Client.SetLastModified(Path, targetTime);
+        // Invalidate cached FileIdInfo so subsequent registration captures the restored timestamp.
+        idInfo = null;
+        return true;
     }
 
     bool CheckedByFileId() {
