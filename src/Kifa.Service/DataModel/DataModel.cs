@@ -132,6 +132,14 @@ public abstract class DataModel : IEquatable<DataModel> {
         }
     }
 
+    public void MarkFillDecisionsUnused() {
+        if (Metadata?.Decisions != null) {
+            foreach (var decision in Metadata.Decisions.Values) {
+                decision.Unused = true;
+            }
+        }
+    }
+
     public void AddFillError(FillError error) {
         if (string.IsNullOrWhiteSpace(error.Type)) {
             return;
@@ -152,14 +160,24 @@ public abstract class DataModel : IEquatable<DataModel> {
             Detail = detail
         });
 
-    public FillDecision? FindFillDecision(string key, Dictionary<string, object> inputs) {
-        if (Metadata?.Decisions == null || !Metadata.Decisions.TryGetValue(key, out var decision)) {
+    public FillDecision? FindFillDecision(FillDecisionQuestion question) {
+        if (Metadata?.Decisions == null ||
+            !Metadata.Decisions.TryGetValue(question.Key, out var decision)) {
             return null;
         }
 
-        return JToken.DeepEquals(JToken.FromObject(decision.Inputs), JToken.FromObject(inputs))
-            ? decision
-            : null;
+        if (!JToken.DeepEquals(JToken.FromObject(decision.Inputs),
+                JToken.FromObject(question.BuildInputs()))) {
+            return null;
+        }
+
+        if (decision.Value != null &&
+            !question.Choices.Contains(decision.Value, StringComparer.Ordinal)) {
+            return null;
+        }
+
+        decision.Unused = false;
+        return decision;
     }
 
     public void SetFillDecision(string key, FillDecision decision) {
@@ -168,26 +186,19 @@ public abstract class DataModel : IEquatable<DataModel> {
         Metadata.Decisions[key] = decision;
     }
 
-    public string? ResolveDecision(FillDecisionQuestion question, LlmClient? llm = null) {
-        var inputs = question.BuildInputs();
-        var cached = FindFillDecision(question.Key, inputs);
-        if (cached != null &&
-            (cached.Value == null || question.Choices.Contains(cached.Value, StringComparer.Ordinal))) {
+    public string? ResolveFillDecision(FillDecisionQuestion question, LlmClient llm) {
+        if (FindFillDecision(question) is { } cached) {
             return cached.Value;
-        }
-
-        if (llm == null) {
-            return null;
         }
 
         var result = llm.Choose(question.BuildPrompt(), question.Choices);
         if (result == null || (result.Value != null &&
             !question.Choices.Contains(result.Value, StringComparer.Ordinal))) {
-            return null;
+            throw new FailedToFillException($"Failed to resolve fill decision {question.Key}.");
         }
 
         SetFillDecision(question.Key, new FillDecision {
-            Inputs = inputs,
+            Inputs = question.BuildInputs(),
             Value = result.Value,
             Llm = result.Info
         });

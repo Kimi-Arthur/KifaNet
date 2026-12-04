@@ -63,9 +63,9 @@ public record FillError {
 
 public record FillDecision {
     public Dictionary<string, object> Inputs { get; set; } = new();
-    public bool ShouldSerializeInputs() => Inputs.Count > 0;
     public string? Value { get; set; }
     public LlmInfo? Llm { get; set; }
+    public bool Unused { get; set; }
 }
 
 public class LinkingMetadata {
