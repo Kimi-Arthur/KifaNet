@@ -27,6 +27,10 @@ public class AssScriptInfoSection : AssSection, AssSection<AssScriptInfoSection>
 
     public int PlayResY { get; set; }
 
+    public int? WrapStyle { get; set; }
+
+    public bool? ScaledBorderAndShadow { get; set; }
+
     public override IEnumerable<AssLine> AssLines {
         get {
             if (!string.IsNullOrEmpty(Title)) {
@@ -70,6 +74,18 @@ public class AssScriptInfoSection : AssSection, AssSection<AssScriptInfoSection>
                     PlayResY.ToString()
                 });
             }
+
+            if (WrapStyle.HasValue) {
+                yield return new AssLine("WrapStyle", new List<string> {
+                    WrapStyle.Value.ToString()
+                });
+            }
+
+            if (ScaledBorderAndShadow.HasValue) {
+                yield return new AssLine("ScaledBorderAndShadow", new List<string> {
+                    ScaledBorderAndShadow.Value ? "yes" : "no"
+                });
+            }
         }
     }
 
@@ -79,7 +95,7 @@ public class AssScriptInfoSection : AssSection, AssSection<AssScriptInfoSection>
         foreach (var line in lines) {
             var separatorIndex = line.IndexOf(AssLine.Separator, StringComparison.Ordinal);
             if (separatorIndex >= 0) {
-                var type = line.Substring(0, separatorIndex);
+                var type = line.Substring(0, separatorIndex).Trim();
                 var content = line.Substring(separatorIndex + 1).Trim();
 
                 switch (type) {
@@ -93,6 +109,7 @@ public class AssScriptInfoSection : AssSection, AssSection<AssScriptInfoSection>
                         section.UpdateDetails = content;
                         break;
                     case "Script Type":
+                    case "ScriptType":
                         section.ScriptType = content;
                         break;
                     case "Collisions":
@@ -103,6 +120,14 @@ public class AssScriptInfoSection : AssSection, AssSection<AssScriptInfoSection>
                         break;
                     case "PlayResY":
                         section.PlayResY = int.Parse(content);
+                        break;
+                    case "WrapStyle":
+                        section.WrapStyle = int.Parse(content);
+                        break;
+                    case "ScaledBorderAndShadow":
+                        section.ScaledBorderAndShadow =
+                            content.Equals("yes", StringComparison.OrdinalIgnoreCase) ||
+                            content == "1";
                         break;
                 }
             }

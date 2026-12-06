@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Globalization;
 using System.Linq;
 using System.Text.RegularExpressions;
 using NLog;
@@ -42,6 +43,9 @@ public class AssDialogueControlTextElement : AssDialogueTextElement {
                     if (elementContent.StartsWith("fn")) {
                         name = "fn";
                         valueContent = elementContent[2..];
+                    } else if (elementContent.StartsWith("r") && elementContent.Length > 1) {
+                        name = "r";
+                        valueContent = elementContent[1..];
                     } else {
                         name = elementContent;
                     }
@@ -117,6 +121,9 @@ public class AssDialogueControlTextElement : AssDialogueTextElement {
                 case OldAlignmentStyle.Key:
                     s = new OldAlignmentStyle();
                     break;
+                case ResetStyle.Key:
+                    s = new ResetStyle();
+                    break;
                 case AnimationFunction.Key:
                     s = new AnimationFunction();
                     break;
@@ -190,7 +197,7 @@ public abstract class BoolElement : AssControlElement {
     public bool Value { get; set; } = true;
 
     public override AssControlElement ParseValue(string content) {
-        Value = content == "1";
+        Value = content != "0";
         return this;
     }
 
@@ -201,7 +208,9 @@ public abstract class IntElement : AssControlElement {
     public int? Value { get; set; }
 
     public override AssControlElement ParseValue(string content) {
-        Value = string.IsNullOrEmpty(content) ? null : (int) double.Parse(content);
+        Value = string.IsNullOrEmpty(content)
+            ? null
+            : (int) double.Parse(content, CultureInfo.InvariantCulture);
         return this;
     }
 
@@ -212,11 +221,14 @@ public abstract class FloatElement : AssControlElement {
     public float Value { get; set; }
 
     public override AssControlElement ParseValue(string content) {
-        Value = float.Parse(content);
+        Value = string.IsNullOrEmpty(content)
+            ? 0f
+            : float.Parse(content, CultureInfo.InvariantCulture);
         return this;
     }
 
-    public override string ToString() => $"\\{Name}{Value}";
+    public override string ToString()
+        => $"\\{Name}{Value.ToString("0.##", CultureInfo.InvariantCulture)}";
 }
 
 public abstract class StringElement : AssControlElement {
@@ -269,14 +281,28 @@ public class StrikeOutStyle : BoolElement {
     public override string Name => Key;
 }
 
-public class BorderStyle : IntElement {
+public class BorderStyle : FloatElement {
     public const string Key = "bord";
 
     public override string Name => Key;
+
+    public override void Scale(double scaleX, double scaleY) {
+        Value = (float) Math.Round(Value * scaleY, 1);
+    }
 }
 
-public class ShadowStyle : IntElement {
+public class ShadowStyle : FloatElement {
     public const string Key = "shad";
+
+    public override string Name => Key;
+
+    public override void Scale(double scaleX, double scaleY) {
+        Value = (float) Math.Round(Value * scaleY, 1);
+    }
+}
+
+public class ResetStyle : StringElement {
+    public const string Key = "r";
 
     public override string Name => Key;
 }

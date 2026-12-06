@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Drawing;
 using System.IO;
 using System.Linq;
 using Kifa.Subtitle.Ass;
@@ -56,7 +57,7 @@ partial class ImportCommand {
         return sub;
     }
 
-    static AssDocument FixSubtitleResolution(AssDocument sub) {
+    internal static AssDocument FixSubtitleResolution(AssDocument sub) {
         if (!(sub.Sections.FirstOrDefault(s => s is AssScriptInfoSection) is AssScriptInfoSection
                 header)) {
             return sub;
@@ -75,6 +76,51 @@ partial class ImportCommand {
 
         header.PlayResX = AssScriptInfoSection.PreferredPlayResX;
         header.PlayResY = AssScriptInfoSection.PreferredPlayResY;
+
+        // Pillarboxed 1080p (e.g. 1440x1080 4:3 -> 1920x1080 16:9): preserve 1080p font height & MarginV,
+        // and shift horizontal MarginL/MarginR + explicit X positions into the centered 4:3 active frame.
+        if (scriptHeight == AssScriptInfoSection.PreferredPlayResY &&
+            scriptWidth > 0 && scriptWidth < AssScriptInfoSection.PreferredPlayResX) {
+            var pillarPad = (AssScriptInfoSection.PreferredPlayResX - scriptWidth) / 2;
+            foreach (var styleSection in sub.Sections.OfType<AssStylesSection>()) {
+                foreach (var styleLine in styleSection.Styles) {
+                    styleLine.MarginL += pillarPad;
+                    styleLine.MarginR += pillarPad;
+                }
+            }
+
+            foreach (var eventsSection in sub.Sections.OfType<AssEventsSection>()) {
+                foreach (var dialogue in eventsSection.Events.OfType<AssDialogue>()) {
+                    if (dialogue.MarginL > 0) {
+                        dialogue.MarginL += pillarPad;
+                    }
+
+                    if (dialogue.MarginR > 0) {
+                        dialogue.MarginR += pillarPad;
+                    }
+
+                    foreach (var controlTextElement in dialogue.Text.TextElements
+                                 .OfType<AssDialogueControlTextElement>()) {
+                        foreach (var e in controlTextElement.Elements) {
+                            switch (e) {
+                                case OnePointFunction op:
+                                    op.Position = new PointF(op.Position.X + pillarPad,
+                                        op.Position.Y);
+                                    break;
+                                case MoveFunction mv:
+                                    mv.StartPosition = new PointF(mv.StartPosition.X + pillarPad,
+                                        mv.StartPosition.Y);
+                                    mv.EndPosition = new PointF(mv.EndPosition.X + pillarPad,
+                                        mv.EndPosition.Y);
+                                    break;
+                            }
+                        }
+                    }
+                }
+            }
+
+            return sub;
+        }
 
         var scaleX = AssScriptInfoSection.PreferredPlayResX * 1.0 / scriptWidth;
         var scaleY = AssScriptInfoSection.PreferredPlayResY * 1.0 / scriptHeight;

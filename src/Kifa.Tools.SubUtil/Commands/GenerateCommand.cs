@@ -16,7 +16,7 @@ using NLog;
 namespace Kifa.Tools.SubUtil.Commands;
 
 [Verb("generate", HelpText = "Generate subtitle.")]
-class GenerateCommand : KifaCommand {
+public class GenerateCommand : KifaCommand {
     static readonly Logger Logger = LogManager.GetCurrentClassLogger();
 
     [Value(0, Required = true, HelpText = "Target files to generate subtitle for.")]
@@ -40,60 +40,24 @@ class GenerateCommand : KifaCommand {
         return LogSummary();
     }
 
-    const string SubxGeneratorIndicator = "Generated with `subx generate`";
+    public const string SubxGeneratorIndicator = "Generated with `subx generate`";
 
     KifaActionResult GenerateSubtitle(KifaFile file) {
-        var document = new AssDocument();
-
-        var scriptInfo = new AssScriptInfoSection {
-            Title = file.BaseName,
-            PlayResX = AssScriptInfoSection.PreferredPlayResX,
-            PlayResY = AssScriptInfoSection.PreferredPlayResY,
-            UpdateDetails = SubxGeneratorIndicator
-        };
-        document.Sections.Add(scriptInfo);
-
-        var styles = AssStyle.Styles;
-        document.Sections.Add(new AssStylesSection {
-            Styles = styles
-        });
-
-        var events = new AssEventsSection();
-
         var rawSubtitles = GetSrtSubtitles(file);
         rawSubtitles.AddRange(GetAssSubtitles(file));
         var selectedSubtitles = SelectMany(rawSubtitles,
             subtitle => $"{subtitle.Id} ({subtitle.Dialogs.Count} lines)", "subtitles to include");
-        if (selectedSubtitles.Status == KifaActionStatus.OK) {
-            events.Events.AddRange(selectedSubtitles.Value.SelectMany(sub => sub.Dialogs));
-            styles.AddRange(selectedSubtitles.Value.SelectMany(sub => sub.Styles));
-        }
+        var subList = selectedSubtitles.Status == KifaActionStatus.OK
+            ? selectedSubtitles.Value
+            : [];
 
         var bilibiliChats = SelectMany(GetBilibiliChats(file),
             chat => $"{chat.Id} ({chat.Comments.Count} chats)", "Bilibili chats to include");
         var biliChatList = bilibiliChats.Status == KifaActionStatus.OK ? bilibiliChats.Value : [];
-        var comments = biliChatList.SelectMany(chat => chat.Comments).ToList();
-        PositionNormalComments(comments.Where(c => c.Style == AssStyle.NormalCommentStyle)
-            .OrderBy(c => c.Start).ToList());
-        PositionTopComments(comments.Where(c => c.Style == AssStyle.TopCommentStyle)
-            .OrderBy(c => c.Start).ToList());
-        PositionBottomComments(comments.Where(c => c.Style == AssStyle.BottomCommentStyle)
-            .OrderBy(c => c.Start).ToList());
-        events.Events.AddRange(comments);
 
         var qqChats = SelectMany(GetTencentChats(file),
             chat => $"{chat.Id} ({chat.Comments.Count} chats)", "QQ chats to include");
         var qqChatList = qqChats.Status == KifaActionStatus.OK ? qqChats.Value : [];
-        if (qqChatList.Count > 0) {
-            PositionNormalComments(qqChatList[0].Comments.OrderBy(c => c.Start).ToList());
-            events.Events.AddRange(qqChatList[0].Comments);
-        }
-
-        document.Sections.Add(events);
-
-        var subList = selectedSubtitles.Status == KifaActionStatus.OK
-            ? selectedSubtitles.Value
-            : [];
 
         if (subList.Count == 0 && biliChatList.Count == 0 && qqChatList.Count == 0) {
             return new KifaActionResult {
@@ -102,8 +66,80 @@ class GenerateCommand : KifaCommand {
             };
         }
 
-        var subtitleIds = subList.Select(sub => sub.Id).ToList();
+        var (document, filenameTag) =
+            BuildGeneratedDocument(file.BaseName, subList, biliChatList, qqChatList);
 
+        var finalFile = file.GetSubtitleFile($"{filenameTag}.ass");
+
+        if (finalFile.Exists() && !Force) {
+            return new KifaActionResult {
+                Status = KifaActionStatus.Skipped,
+                Message =
+                    $"No subtitle generated for {file} as {finalFile} exists. Overwrite with '-f'."
+            };
+        }
+
+        finalFile.Delete();
+        finalFile.Write(document.ToString());
+
+        return new KifaActionResult {
+            Status = KifaActionStatus.OK,
+            Message =
+                $"Created {finalFile} with {subList.Count} subtitles, {biliChatList.Count} Bilibili chats."
+        };
+    }
+
+    public static (AssDocument Document, string FilenameTag) BuildGeneratedDocument(string baseName,
+        List<(string Id, List<AssDialogue> Dialogs, List<AssStyle> Styles, List<SrtLine>? SrtLines)>
+            subList, List<(string Id, List<AssDialogue> Comments)> biliChatList,
+        List<(string Id, List<AssDialogue> Comments)> qqChatList) {
+        var document = new AssDocument();
+
+        var scriptInfo = new AssScriptInfoSection {
+            Title = baseName,
+            PlayResX = AssScriptInfoSection.PreferredPlayResX,
+            PlayResY = AssScriptInfoSection.PreferredPlayResY,
+            WrapStyle = 2,
+            ScaledBorderAndShadow = true,
+            UpdateDetails = SubxGeneratorIndicator
+        };
+        document.Sections.Add(scriptInfo);
+
+        var stylesSection = new AssStylesSection();
+        document.Sections.Add(stylesSection);
+
+        var events = new AssEventsSection();
+        var (mergedDialogs, incomingStyles, effectiveSubIds) = MergeSelectedSubtitles(subList);
+        events.Events.AddRange(mergedDialogs);
+
+        // Preserve incoming ASS styles first (e.g. custom Default or fansub styles), then add missing standard styles
+        var finalStyles = new List<AssStyle>();
+        var seenStyleNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var st in incomingStyles.Concat(AssStyle.Styles)) {
+            if (seenStyleNames.Add(st.Name)) {
+                finalStyles.Add(st);
+            }
+        }
+
+        stylesSection.Styles = finalStyles;
+
+        var comments = biliChatList.SelectMany(chat => chat.Comments).ToList();
+        PositionNormalComments(comments.Where(c => c.Style.Name == AssStyle.NormalCommentStyle.Name)
+            .OrderBy(c => c.Start).ToList());
+        PositionTopComments(comments.Where(c => c.Style.Name == AssStyle.TopCommentStyle.Name)
+            .OrderBy(c => c.Start).ToList());
+        PositionBottomComments(comments.Where(c => c.Style.Name == AssStyle.BottomCommentStyle.Name)
+            .OrderBy(c => c.Start).ToList());
+        events.Events.AddRange(comments);
+
+        if (qqChatList.Count > 0) {
+            PositionNormalComments(qqChatList[0].Comments.OrderBy(c => c.Start).ToList());
+            events.Events.AddRange(qqChatList[0].Comments);
+        }
+
+        document.Sections.Add(events);
+
+        var allSourceSubIds = subList.Select(sub => sub.Id).ToList();
         var danmakuGroups = new List<string>();
         foreach (var chat in biliChatList) {
             var parts = chat.Id.Split('-');
@@ -121,30 +157,64 @@ class GenerateCommand : KifaCommand {
         }
 
         var danmakuTag = danmakuGroups.Count > 0 ? $"^{string.Join("+", danmakuGroups)}^" : null;
-        var langTag = subtitleIds.Count > 0 ? string.Join("+", subtitleIds) : null;
+        var langTag = effectiveSubIds.Count > 0 ? string.Join("+", effectiveSubIds) : null;
         var filenameTag = string.Join(".", new[] { danmakuTag, langTag }.Where(t => t != null));
 
-        var finalFile = file.GetSubtitleFile($"{filenameTag}.ass");
+        scriptInfo.OriginalScript =
+            string.Join(", ", allSourceSubIds.Concat(biliChatList.Select(c => c.Id)));
 
-        if (finalFile.Exists() && !Force) {
-            return new KifaActionResult {
-                Status = KifaActionStatus.Skipped,
-                Message =
-                    $"No subtitle generated for {file} as {finalFile} exists. Overwrite with '-f'."
-            };
+        return (document, filenameTag);
+    }
+
+    internal static (List<AssDialogue> Dialogs, List<AssStyle> Styles, List<string> EffectiveIds)
+        MergeSelectedSubtitles(
+            List<(string Id, List<AssDialogue> Dialogs, List<AssStyle> Styles, List<SrtLine>? SrtLines)>
+                selected) {
+        if (selected.Count == 0) {
+            return ([], [], []);
         }
 
-        scriptInfo.OriginalScript =
-            string.Join(", ", subtitleIds.Concat(biliChatList.Select(c => c.Id)));
+        // Case 1: Two SRT tracks selected together (e.g. subcat.zh + subcat.en) -> merge into unified 72/44 bilingual ASS
+        if (selected.Count == 2 && selected[0].SrtLines != null && selected[1].SrtLines != null) {
+            var lang0 = ExtractLangCode(selected[0].Id);
+            var lang1 = ExtractLangCode(selected[1].Id);
+            if (!string.Equals(lang0, lang1, StringComparison.OrdinalIgnoreCase)) {
+                var priIdx = IsPreferredPrimaryLang(lang0, lang1) ? 0 : 1;
+                var secIdx = 1 - priIdx;
+                var priTrack = selected[priIdx];
+                var secTrack = selected[secIdx];
+                var merged = SrtAssFormatter.MergeDualSrtTracks(priTrack.SrtLines.Checked(),
+                    secTrack.SrtLines.Checked());
+                return (merged, [], [priTrack.Id]);
+            }
+        }
 
-        finalFile.Delete();
-        finalFile.Write(document.ToString());
+        var allDialogs = new List<AssDialogue>();
+        var allStyles = new List<AssStyle>();
+        foreach (var sub in selected) {
+            if (sub.SrtLines != null) {
+                allDialogs.AddRange(SrtAssFormatter.ResolveSingleLaneOverlaps(sub.Dialogs));
+            } else {
+                allDialogs.AddRange(sub.Dialogs);
+                allStyles.AddRange(sub.Styles);
+            }
+        }
 
-        return new KifaActionResult {
-            Status = KifaActionStatus.OK,
-            Message =
-                $"Created {finalFile} with {subList.Count} subtitles, {biliChatList.Count} Bilibili chats."
-        };
+        return (allDialogs, allStyles, selected.Select(s => s.Id).ToList());
+    }
+
+    static string ExtractLangCode(string id) => id.Split('.').Last().ToLowerInvariant();
+
+    static bool IsPreferredPrimaryLang(string langA, string langB) {
+        if (langA.StartsWith("zh")) {
+            return true;
+        }
+
+        if (langB.StartsWith("zh")) {
+            return false;
+        }
+
+        return true;
     }
 
     static void PositionNormalComments(List<AssDialogue> comments) {
@@ -183,11 +253,11 @@ class GenerateCommand : KifaCommand {
     }
 
     static void PositionBottomComments(List<AssDialogue> comments) {
-        AddFunction(comments, (a, b) => (comments[a].End - comments[b].Start).Seconds, (c, row)
+        AddFunction(comments, (a, b) => (comments[a].End - comments[b].Start).TotalSeconds, (c, row)
             => new AssDialogueControlTextElement {
                 Elements = new List<AssControlElement> {
                     new PositionFunction {
-                        Position = new PointF(960, 1080 - 200 - row * 50)
+                        Position = new PointF(960, 1080 - 210 - row * 50)
                     }
                 }
             });
@@ -249,18 +319,20 @@ class GenerateCommand : KifaCommand {
         }
     }
 
-    static List<(string Id, List<AssDialogue> Dialogs, List<AssStyle> Styles)>
+    static List<(string Id, List<AssDialogue> Dialogs, List<AssStyle> Styles, List<SrtLine>? SrtLines)>
         GetSrtSubtitles(KifaFile rawFile)
         => rawFile.GetSubtitleFiles("*.srt").Select(file => {
             using var sr = new StreamReader(file.OpenRead());
+            var srtDoc = SrtDocument.Parse(sr.ReadToEnd());
             return (file.BaseName[(rawFile.BaseName.Length + 1)..],
-                SrtDocument.Parse(sr.ReadToEnd()).Lines.Select(x => x.ToAss()).ToList(),
-                new List<AssStyle>());
+                srtDoc.Lines.Select(x => x.ToAss()).ToList(),
+                new List<AssStyle>(), (List<SrtLine>?) srtDoc.Lines);
         }).ToList();
 
-    static List<(string Id, List<AssDialogue> Dialogs, List<AssStyle> Styles)> GetAssSubtitles(
-        KifaFile rawFile) {
-        var subtitles = new List<(string Id, List<AssDialogue> Dialogs, List<AssStyle> Styles)>();
+    static List<(string Id, List<AssDialogue> Dialogs, List<AssStyle> Styles, List<SrtLine>? SrtLines)>
+        GetAssSubtitles(KifaFile rawFile) {
+        var subtitles =
+            new List<(string Id, List<AssDialogue> Dialogs, List<AssStyle> Styles, List<SrtLine>? SrtLines)>();
         foreach (var file in rawFile.GetSubtitleFiles("*.ass")) {
             var document = AssDocument.Parse(file.OpenRead());
             var scriptInfo = document.Sections.OfType<AssScriptInfoSection>().FirstOrDefault();
@@ -269,9 +341,10 @@ class GenerateCommand : KifaCommand {
                 continue;
             }
 
+            document = ImportCommand.FixSubtitleResolution(document);
             subtitles.Add((file.BaseName[(rawFile.BaseName.Length + 1)..],
                 document.Sections.OfType<AssEventsSection>().First().Events.OfType<AssDialogue>()
-                    .ToList(), document.Sections.OfType<AssStylesSection>().First().Styles));
+                    .ToList(), document.Sections.OfType<AssStylesSection>().First().Styles, null));
         }
 
         return subtitles;

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Globalization;
 using System.Linq;
 using NLog;
 
@@ -15,27 +16,65 @@ public class AssStyle : AssLine {
     }
 
     public const string DefaultFontName = "Arial";
+    public const string PrimaryCjkFontName = "PingFang SC";
+    public const string SecondaryLatinFontName = "Helvetica Neue";
     public const int DefaultSemiAlpha = 224;
+    public const int SubtitleBackAlpha = 155; // 255 - 155 = 100 (0x64 => &H64000000)
 
-    int shadow = 1;
+    double shadow = 1;
 
     public static AssStyle DefaultStyle { get; set; } = new() {
         Name = "Default",
-        Alignment = AssAlignment.BottomCenter
+        FontName = PrimaryCjkFontName,
+        FontSize = 72,
+        PrimaryColour = Color.White,
+        SecondaryColour = Color.FromArgb(255, 255, 0, 0),
+        OutlineColour = Color.FromArgb(255, 20, 20, 20),
+        BackColour = Color.FromArgb(SubtitleBackAlpha, Color.Black),
+        Spacing = 0.4,
+        Outline = 3.0,
+        Shadow = 1.5,
+        Alignment = AssAlignment.BottomCenter,
+        MarginL = 64,
+        MarginR = 64,
+        MarginV = 74,
+        Encoding = 1
     };
 
     public static AssStyle SubtitleStyle { get; set; } = new() {
         Name = "Subtitle",
+        FontName = PrimaryCjkFontName,
+        FontSize = 72,
+        PrimaryColour = Color.White,
+        SecondaryColour = Color.FromArgb(255, 255, 0, 0),
+        OutlineColour = Color.FromArgb(255, 20, 20, 20),
+        BackColour = Color.FromArgb(SubtitleBackAlpha, Color.Black),
+        Spacing = 0.4,
+        Outline = 3.0,
+        Shadow = 1.5,
         Alignment = AssAlignment.BottomCenter,
-        FontSize = 80,
-        MarginV = 20
+        MarginL = 64,
+        MarginR = 64,
+        MarginV = 74,
+        Encoding = 1
     };
 
     public static AssStyle ToptitleStyle { get; set; } = new() {
         Name = "Toptitle",
+        FontName = PrimaryCjkFontName,
+        FontSize = 64,
+        PrimaryColour = Color.White,
+        SecondaryColour = Color.FromArgb(255, 255, 0, 0),
+        OutlineColour = Color.FromArgb(255, 20, 20, 20),
+        BackColour = Color.FromArgb(SubtitleBackAlpha, Color.Black),
+        Spacing = 0.4,
+        Outline = 2.8,
+        Shadow = 1.4,
         Alignment = AssAlignment.TopCenter,
-        FontSize = 80,
-        MarginV = 20
+        MarginL = 64,
+        MarginR = 64,
+        MarginV = 48,
+        Encoding = 1
     };
 
     public static AssStyle NormalCommentStyle { get; set; } = new() {
@@ -76,13 +115,13 @@ public class AssStyle : AssLine {
 
     public static List<AssStyle> Styles
         => new() {
-            DefaultStyle,
-            SubtitleStyle,
-            ToptitleStyle,
-            NormalCommentStyle,
-            TopCommentStyle,
-            BottomCommentStyle,
-            RtlCommentStyle
+            DefaultStyle.Clone(),
+            SubtitleStyle.Clone(),
+            ToptitleStyle.Clone(),
+            NormalCommentStyle.Clone(),
+            TopCommentStyle.Clone(),
+            BottomCommentStyle.Clone(),
+            RtlCommentStyle.Clone()
         };
 
     public string Name { get; set; } = "";
@@ -117,9 +156,9 @@ public class AssStyle : AssLine {
 
     public BorderStyleType BorderStyle { get; set; } = BorderStyleType.OutlineWithDropShadow;
 
-    public int Outline { get; set; } = 1;
+    public double Outline { get; set; } = 1;
 
-    public int Shadow {
+    public double Shadow {
         get => shadow;
         set {
             if (value < 0 || value > 4) {
@@ -148,7 +187,7 @@ public class AssStyle : AssLine {
         => new List<string> {
             Name,
             FontName,
-            FontSize.ToString(),
+            FontSize.ToString(CultureInfo.InvariantCulture),
             PrimaryColour.ToAss(),
             SecondaryColour.ToAss(),
             OutlineColour.ToAss(),
@@ -157,22 +196,26 @@ public class AssStyle : AssLine {
             Italic.ToAss(),
             Underline.ToAss(),
             StrikeOut.ToAss(),
-            ScaleX.ToString(),
-            ScaleY.ToString(),
-            $"{Spacing:f2}",
-            $"{Angle:f2}",
+            ScaleX.ToString(CultureInfo.InvariantCulture),
+            ScaleY.ToString(CultureInfo.InvariantCulture),
+            Spacing.ToString("0.##", CultureInfo.InvariantCulture),
+            Angle.ToString("0.00", CultureInfo.InvariantCulture),
             $"{BorderStyle:d}",
-            Outline.ToString(),
-            Shadow.ToString(),
+            Outline.ToString("0.##", CultureInfo.InvariantCulture),
+            Shadow.ToString("0.##", CultureInfo.InvariantCulture),
             $"{Alignment:d}",
-            MarginL.ToString(),
-            MarginR.ToString(),
-            MarginV.ToString(),
-            Encoding.ToString()
+            MarginL.ToString(CultureInfo.InvariantCulture),
+            MarginR.ToString(CultureInfo.InvariantCulture),
+            MarginV.ToString(CultureInfo.InvariantCulture),
+            Encoding.ToString(CultureInfo.InvariantCulture)
         };
+
+    public AssStyle Clone() => (AssStyle) MemberwiseClone();
 
     public AssStyle Scale(double scale) {
         FontSize = (FontSize * scale).RoundUp(10);
+        Outline = Math.Round(Outline * scale, 1);
+        Shadow = Math.Min(4, Math.Round(Shadow * scale, 1));
         MarginL = (MarginL * scale).RoundUp(10);
         MarginR = (MarginR * scale).RoundUp(10);
         MarginV = (MarginV * scale).RoundUp(10);
@@ -191,7 +234,7 @@ public class AssStyle : AssLine {
                     style.FontName = p.Item1;
                     break;
                 case "Fontsize":
-                    style.FontSize = double.Parse(p.Item1).RoundUp();
+                    style.FontSize = double.Parse(p.Item1, CultureInfo.InvariantCulture).RoundUp();
                     break;
                 case "PrimaryColour":
                     style.PrimaryColour = AssFormatter.ParseColor(p.Item1);
@@ -215,43 +258,44 @@ public class AssStyle : AssLine {
                     style.Underline = AssFormatter.ParseBool(p.Item1);
                     break;
                 case "Strikeout":
+                case "StrikeOut":
                     style.StrikeOut = AssFormatter.ParseBool(p.Item1);
                     break;
                 case "ScaleX":
-                    style.ScaleX = double.Parse(p.Item1).RoundUp();
+                    style.ScaleX = double.Parse(p.Item1, CultureInfo.InvariantCulture).RoundUp();
                     break;
                 case "ScaleY":
-                    style.ScaleY = double.Parse(p.Item1).RoundUp();
+                    style.ScaleY = double.Parse(p.Item1, CultureInfo.InvariantCulture).RoundUp();
                     break;
                 case "Spacing":
-                    style.Spacing = double.Parse(p.Item1);
+                    style.Spacing = double.Parse(p.Item1, CultureInfo.InvariantCulture);
                     break;
                 case "Angle":
-                    style.Angle = double.Parse(p.Item1);
+                    style.Angle = double.Parse(p.Item1, CultureInfo.InvariantCulture);
                     break;
                 case "BorderStyle":
-                    style.BorderStyle = (BorderStyleType) int.Parse(p.Item1);
+                    style.BorderStyle = (BorderStyleType) int.Parse(p.Item1, CultureInfo.InvariantCulture);
                     break;
                 case "Outline":
-                    style.Outline = double.Parse(p.Item1).RoundUp();
+                    style.Outline = double.Parse(p.Item1, CultureInfo.InvariantCulture);
                     break;
                 case "Shadow":
-                    style.Shadow = double.Parse(p.Item1).RoundUp();
+                    style.Shadow = double.Parse(p.Item1, CultureInfo.InvariantCulture);
                     break;
                 case "Alignment":
-                    style.Alignment = (AssAlignment) int.Parse(p.Item1);
+                    style.Alignment = (AssAlignment) int.Parse(p.Item1, CultureInfo.InvariantCulture);
                     break;
                 case "MarginL":
-                    style.MarginL = int.Parse(p.Item1);
+                    style.MarginL = (int) double.Parse(p.Item1, CultureInfo.InvariantCulture);
                     break;
                 case "MarginR":
-                    style.MarginR = int.Parse(p.Item1);
+                    style.MarginR = (int) double.Parse(p.Item1, CultureInfo.InvariantCulture);
                     break;
                 case "MarginV":
-                    style.MarginV = int.Parse(p.Item1);
+                    style.MarginV = (int) double.Parse(p.Item1, CultureInfo.InvariantCulture);
                     break;
                 case "Encoding":
-                    style.Encoding = int.Parse(p.Item1);
+                    style.Encoding = int.Parse(p.Item1, CultureInfo.InvariantCulture);
                     break;
             }
         }
