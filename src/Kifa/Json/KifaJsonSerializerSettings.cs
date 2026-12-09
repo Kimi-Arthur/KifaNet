@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Converters;
@@ -8,7 +9,8 @@ namespace Kifa;
 public static class KifaJsonSerializerSettings {
     static JsonSerializerSettings GetSettings(bool indented = false, bool merge = false,
         bool camelCase = false, bool ignoreMetadata = false, bool ignoreExternalProperties = false,
-        bool ignoreExpandedLinks = false)
+        bool ignoreExpandedLinks = false, Type? rootType = null,
+        HashSet<string>? includedRootProperties = null)
         => new() {
             EqualityComparer = ReferenceEqualityComparer.Instance,
             DateFormatString = "yyyy-MM-dd HH:mm:ss.ffffff",
@@ -17,7 +19,9 @@ public static class KifaJsonSerializerSettings {
                 NamingStrategy =
                     camelCase ? new CamelCaseNamingStrategy() : new SnakeCaseNamingStrategy(),
                 IgnoredProperties = ignoreMetadata ? ["Metadata", "$metadata"] : null,
-                IgnoreExternalProperties = ignoreExternalProperties
+                IgnoreExternalProperties = ignoreExternalProperties,
+                RootType = rootType,
+                IncludedRootProperties = includedRootProperties
             },
             Converters = new List<JsonConverter> {
                 new StringEnumConverter(new SnakeCaseNamingStrategy()),
@@ -32,6 +36,10 @@ public static class KifaJsonSerializerSettings {
             ObjectCreationHandling = ObjectCreationHandling.Replace,
             Formatting = indented ? Formatting.Indented : Formatting.None
         };
+
+    public static JsonSerializerSettings ForFields(Type rootType, IEnumerable<string> fields)
+        => GetSettings(rootType: rootType,
+            includedRootProperties: new HashSet<string>(fields));
 
     public static readonly JsonSerializerSettings Default = GetSettings();
 

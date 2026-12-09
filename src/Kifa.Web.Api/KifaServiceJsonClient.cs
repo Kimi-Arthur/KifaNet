@@ -148,13 +148,15 @@ public partial class KifaServiceJsonClient<TDataModel> : BaseKifaServiceClient<T
         // first one is only used to speed up query.
         // If folder is not null, we don't skip virtual items as it's either requested or won't be
         // included.
+        var jsonSettings = GetFieldSettings(options);
         var items = directory
             .GetFiles("*.json",
                 recursive ? SearchOption.AllDirectories : SearchOption.TopDirectoryOnly)
             .Where(p => !IsTranslationFile(p.Name))
             .Where(p => folder != "" || !p.FullName.StartsWith(virtualItemPrefix)).AsParallel()
             .Select(i => Read(i.FullName[prefix.Length..^5], checkId: false,
-                language: options?.Translated)).ExceptNull()
+                language: options?.Translated, fields: options?.Fields,
+                jsonSettings: jsonSettings)).ExceptNull()
             .Where(i => folder != "" || !i.Id.StartsWith(DataModel.VirtualLinkPrefix))
             .Where(i => i.Metadata?.Status != DataStatus.NotFound)
             .ToDictionary(i => i.Id, i => i);
@@ -171,7 +173,8 @@ public partial class KifaServiceJsonClient<TDataModel> : BaseKifaServiceClient<T
 
                 var value = items.TryGetValue(target, out var item)
                     ? item.Clone()
-                    : Read(target, language: options?.Translated).Checked();
+                    : Read(target, language: options?.Translated, fields: options?.Fields,
+                        jsonSettings: jsonSettings).Checked();
 
                 if (value.Metadata?.Linking?.Links?.Contains(i.Key) != true &&
                     value.Metadata?.Linking?.VirtualLinks?.Contains(i.Key) != true) {
@@ -200,7 +203,8 @@ public partial class KifaServiceJsonClient<TDataModel> : BaseKifaServiceClient<T
             while (true) {
                 string targetId;
                 using (AcquireLock(id)) {
-                    data = Retrieve(id, allowPartial: true, out var recovered);
+                    data = Retrieve(id, allowPartial: true, out var recovered,
+                        fields: options?.Fields);
                     if (data?.Metadata?.Linking?.Target is { } linkedTargetId) {
                         targetId = linkedTargetId;
                     } else {
@@ -210,7 +214,8 @@ public partial class KifaServiceJsonClient<TDataModel> : BaseKifaServiceClient<T
                 }
 
                 using (AcquireLock(targetId)) {
-                    var target = Retrieve(targetId, allowPartial: true, out var recovered);
+                    var target = Retrieve(targetId, allowPartial: true, out var recovered,
+                        fields: options?.Fields);
                     if (HasLink(target, id)) {
                         target = FillTarget(target, targetId, options, recovered);
                         ApplyLinkView(target, id, targetId);
@@ -332,7 +337,7 @@ public partial class KifaServiceJsonClient<TDataModel> : BaseKifaServiceClient<T
                     return false;
                 }
 
-                data = Retrieve(data.Id);
+                data = Retrieve(data.Id, allowPartial: false, out _, fields: options?.Fields);
 
                 // New data is written in Get/Link. No need to save more.
                 return false;
@@ -392,10 +397,11 @@ public partial class KifaServiceJsonClient<TDataModel> : BaseKifaServiceClient<T
 
     TDataModel? Retrieve(string id) => Retrieve(id, allowPartial: false, out _);
 
-    TDataModel? Retrieve(string id, bool allowPartial, out bool recovered) {
+    TDataModel? Retrieve(string id, bool allowPartial, out bool recovered,
+        IReadOnlyCollection<string>? fields = null) {
         Logger.Trace($"Get {ModelId}/{id}");
         var data = Read(id, checkId: true, language: null, allowPartial: allowPartial,
-            recovered: out recovered);
+            recovered: out recovered, fields: fields);
         if (data == null) {
             return null;
         }
@@ -403,7 +409,7 @@ public partial class KifaServiceJsonClient<TDataModel> : BaseKifaServiceClient<T
         if (data.Metadata?.Linking?.Target != null) {
             var target = data.Metadata.Linking.Target;
             data = Read(target, checkId: true, language: null, allowPartial: allowPartial,
-                recovered: out recovered);
+                recovered: out recovered, fields: fields);
             if (data == null ||
                 (data.Metadata?.Linking?.Links?.Contains(id) != true &&
                  data.Metadata?.Linking?.VirtualLinks?.Contains(id) != true)) {
@@ -645,6 +651,12 @@ public partial class KifaServiceJsonClient<TDataModel> : BaseKifaServiceClient<T
 
     TDataModel? FillTarget(TDataModel? data, string id, KifaDataOptions? options,
         bool recovered = false) {
+        if (data != null && options?.Fields is { Count: > 0 } &&
+            (options.Refresh || options.Full || options.Rewrite || recovered ||
+             options.FillInput != null || data.NeedRefresh())) {
+            LoadExternalProperties(data);
+        }
+
         if (Fill(ref data, id, options, forceFill: recovered, recovered: recovered)) {
             WriteTarget(data);
         } else if (options?.Rewrite == true && data != null) {
@@ -868,11 +880,60 @@ public partial class KifaServiceJsonClient<TDataModel> : BaseKifaServiceClient<T
         }
     }
 
-    TDataModel? Read(string id, bool checkId = true, Language? language = null)
-        => Read(id, checkId, language, allowPartial: false, out _);
+    // DefaultContractResolver caches reflected JsonContracts per resolver instance, so caching
+    // JsonSerializerSettings by validated sorted field set avoids repeating reflection across
+    // hundreds of thousands of files in List() and across requests, while preventing unbounded
+    // cache growth from arbitrary caller inputs.
+    static readonly ConcurrentDictionary<string, JsonSerializerSettings> FieldSettingsCache =
+        new();
+
+    // Only top-level properties on TDataModel are filtered, matching FormatData (which looks up
+    // options.Fields flat in TDataModel.AllProperties without deep paths or filtering inside
+    // expanded Link<T> targets). Returns null (full deserialization) if any field or linked root
+    // is unrecognized.
+    static JsonSerializerSettings? GetFieldSettings(KifaDataOptions? options) {
+        if (options?.Fields is not { Count: > 0 }) {
+            return null;
+        }
+
+        // Always keep Id and Metadata because Read/List need them for ID validation, virtual-link
+        // and NotFound filtering, and link target resolution.
+        var included = new SortedSet<string>(StringComparer.Ordinal) {
+            nameof(DataModel.Id),
+            nameof(DataModel.Metadata)
+        };
+        foreach (var field in options.Fields) {
+            if (!TDataModel.AllProperties.ContainsKey(field)) {
+                return null;
+            }
+
+            included.Add(field);
+        }
+
+        // Preserve each LinkedFields entry's root property so PopulateLinkedField can traverse and
+        // expand it; if snake_case or invalid is passed, fall back safely to full deserialization.
+        foreach (var linkedField in options.LinkedFields) {
+            var root = linkedField.Split('.', StringSplitOptions.RemoveEmptyEntries)
+                .FirstOrDefault();
+            if (root == null || !TDataModel.AllProperties.ContainsKey(root)) {
+                return null;
+            }
+
+            included.Add(root);
+        }
+
+        return FieldSettingsCache.GetOrAdd(string.Join(',', included),
+            _ => KifaJsonSerializerSettings.ForFields(typeof(TDataModel), included));
+    }
+
+    TDataModel? Read(string id, bool checkId = true, Language? language = null,
+        IReadOnlyCollection<string>? fields = null, JsonSerializerSettings? jsonSettings = null)
+        => Read(id, checkId, language, allowPartial: false, out _, fields: fields,
+            jsonSettings: jsonSettings);
 
     TDataModel? Read(string id, bool checkId, Language? language, bool allowPartial,
-        out bool recovered) {
+        out bool recovered, IReadOnlyCollection<string>? fields = null,
+        JsonSerializerSettings? jsonSettings = null) {
         recovered = false;
         var rawData = ReadRaw(id);
         Logger.Trace($"Read {id}");
@@ -887,7 +948,9 @@ public partial class KifaServiceJsonClient<TDataModel> : BaseKifaServiceClient<T
             // so they can be migrated and extracted into separate files on rewrite.
             TDataModel data;
             try {
-                data = rawData.FromJson<TDataModel>().Checked();
+                data = (jsonSettings != null
+                    ? JsonConvert.DeserializeObject<TDataModel>(rawData, jsonSettings)
+                    : rawData.FromJson<TDataModel>()).Checked();
             } catch (JsonException) when (allowPartial &&
                                           new TDataModel().RefreshInterval !=
                                           RefreshIntervals.None) {
@@ -901,7 +964,7 @@ public partial class KifaServiceJsonClient<TDataModel> : BaseKifaServiceClient<T
             }
 
             if (data.Metadata?.Linking?.Target == null) {
-                LoadExternalProperties(data);
+                LoadExternalProperties(data, fields);
                 data = WithTranslation(data, language);
             }
 
@@ -1038,8 +1101,13 @@ public partial class KifaServiceJsonClient<TDataModel> : BaseKifaServiceClient<T
         }
     }
 
-    void LoadExternalProperties(TDataModel data) {
+    void LoadExternalProperties(TDataModel data, IReadOnlyCollection<string>? fields = null) {
+        var filterFields = fields is { Count: > 0 } ? new HashSet<string>(fields) : null;
         foreach (var (property, suffix) in TDataModel.ExternalProperties) {
+            if (filterFields != null && !filterFields.Contains(property.Name)) {
+                continue;
+            }
+
             var content = ReadRaw(data.Id, suffix);
             if (content != null) {
                 property.SetValue(data, content);
@@ -1146,10 +1214,19 @@ public partial class KifaServiceJsonClient<TDataModel> : BaseKifaServiceClient<T
     }
 
     void Remove(string id) {
-        var path = GetPath(id);
+        RemoveRaw(id);
+        foreach (var (_, suffix) in TDataModel.ExternalProperties) {
+            RemoveRaw(id, suffix);
+        }
+    }
+
+    void RemoveRaw(string id, string suffix = "json") {
+        var path = GetPath(id, suffix);
         try {
-            File.Delete(path);
-            Logger.Trace($"Deleted {path}");
+            if (File.Exists(path)) {
+                File.Delete(path);
+                Logger.Trace($"Deleted {path}");
+            }
         } catch (DirectoryNotFoundException ex) {
             Logger.Trace(ex, $"Folder not found for {path}. Skipped.");
         }

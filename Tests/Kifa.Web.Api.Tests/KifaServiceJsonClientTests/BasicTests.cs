@@ -560,6 +560,127 @@ public class BasicTests : IDisposable {
         list[linkId].ExternalData.Should().Be("external text content");
     }
 
+    [Fact]
+    public void DeleteRemovesExternalPropertySidecarTest() {
+        const string id = nameof(DeleteRemovesExternalPropertySidecarTest);
+        client.Set(new TestDataModel {
+            Id = id,
+            Data = "main data",
+            ExternalData = "external text content"
+        });
+        File.Exists($"{folder}/tests/{id}.json").Should().BeTrue();
+        File.Exists($"{folder}/tests/{id}.txt").Should().BeTrue();
+
+        client.Delete(id).Status.Should().Be(KifaActionStatus.OK);
+        File.Exists($"{folder}/tests/{id}.json").Should().BeFalse();
+        File.Exists($"{folder}/tests/{id}.txt").Should().BeFalse();
+
+        const string id2 = $"{id}_2";
+        const string linkId = $"{id}_link";
+        client.Set(new TestDataModel {
+            Id = id2,
+            Data = "target data",
+            ExternalData = "target external content"
+        });
+        client.Link(id2, linkId);
+
+        client.Delete(id2).Status.Should().Be(KifaActionStatus.OK);
+        File.Exists($"{folder}/tests/{id2}.json").Should().BeFalse();
+        File.Exists($"{folder}/tests/{id2}.txt").Should().BeFalse();
+        File.Exists($"{folder}/tests/{linkId}.json").Should().BeTrue();
+        File.Exists($"{folder}/tests/{linkId}.txt").Should().BeTrue();
+        File.ReadAllText($"{folder}/tests/{linkId}.txt").Should().Be("target external content");
+    }
+
+    [Fact]
+    public void SkipExternalPropertiesWhenNotInFieldsTest() {
+        const string id = nameof(SkipExternalPropertiesWhenNotInFieldsTest);
+        const string linkId = $"{id}_link";
+
+        client.Set(new TestDataModel {
+            Id = id,
+            Data = "main data",
+            ExternalData = "external text content"
+        });
+        client.Link(id, linkId);
+
+        var txtPath = $"{folder}/tests/{id}.txt";
+        var originalMode = OperatingSystem.IsWindows()
+            ? UnixFileMode.None
+            : File.GetUnixFileMode(txtPath);
+        try {
+            if (!OperatingSystem.IsWindows()) {
+                // Make sidecar unreadable so any accidental ReadRaw would throw UnauthorizedAccessException.
+                File.SetUnixFileMode(txtPath, UnixFileMode.None);
+            }
+
+            var fields = new KifaDataOptions { Fields = ["Id", "Data"] };
+            var list = client.List(options: fields);
+            list[id].Data.Should().Be("main data");
+            list[id].ExternalData.Should().BeNull();
+            list[linkId].Data.Should().Be("main data");
+            list[linkId].ExternalData.Should().BeNull();
+
+            var single = client.Get(id, fields);
+            single!.Data.Should().Be("main data");
+            single.ExternalData.Should().BeNull();
+
+            var linked = client.Get(linkId, fields);
+            linked!.Data.Should().Be("main data");
+            linked.ExternalData.Should().BeNull();
+        } finally {
+            if (!OperatingSystem.IsWindows()) {
+                File.SetUnixFileMode(txtPath, originalMode);
+            }
+        }
+
+        var withExternal = new KifaDataOptions { Fields = ["Id", "ExternalData"] };
+        var listWithExt = client.List(options: withExternal);
+        listWithExt[id].ExternalData.Should().Be("external text content");
+        var singleWithExt = client.Get(id, withExternal);
+        singleWithExt!.ExternalData.Should().Be("external text content");
+    }
+
+    [Fact]
+    public void ListFieldFilterSkipsUnrequestedBodyPropertiesTest() {
+        const string id = nameof(ListFieldFilterSkipsUnrequestedBodyPropertiesTest);
+        const string linkId = $"{id}_link";
+
+        Directory.CreateDirectory($"{folder}/tests");
+        File.WriteAllText($"{folder}/tests/{id}.json", $$"""
+            {
+              "$metadata": {
+                "linking": {
+                  "links": ["{{linkId}}"]
+                }
+              },
+              "id": "{{id}}",
+              "data": "good data",
+              "list_data": "legacy_string_not_list"
+            }
+            """);
+        File.WriteAllText($"{folder}/tests/{linkId}.json", $$"""
+            {
+              "$metadata": {
+                "linking": {
+                  "target": "{{id}}"
+                }
+              },
+              "id": "{{linkId}}"
+            }
+            """);
+
+        var idOnly = client.List(options: new KifaDataOptions { Fields = ["Id"] });
+        idOnly.Keys.Should().BeEquivalentTo(id, linkId);
+        idOnly[id].Data.Should().BeNull();
+        idOnly[linkId].Data.Should().BeNull();
+
+        var withData = client.List(options: new KifaDataOptions { Fields = ["Id", "Data"] });
+        withData.Keys.Should().BeEquivalentTo(id, linkId);
+        withData[id].Data.Should().Be("good data");
+        withData[linkId].Data.Should().Be("good data");
+    }
+
     public void Dispose() {
         if (Directory.Exists(folder)) {
             Directory.Delete(folder, true);

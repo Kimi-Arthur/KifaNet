@@ -13,9 +13,25 @@ public class OrderedContractResolver : DefaultContractResolver {
 
     public bool IgnoreExternalProperties { get; init; } = false;
 
+    public Type? RootType { get; init; }
+
+    public HashSet<string>? IncludedRootProperties { get; init; }
+
     protected override IList<JsonProperty> CreateProperties(Type type,
         MemberSerialization memberSerialization) {
-        return base.CreateProperties(type, memberSerialization).ToList();
+        var props = base.CreateProperties(type, memberSerialization).ToList();
+        // Only filter top-level properties on RootType; nested objects and collections under an
+        // included root property still deserialize in full.
+        if (RootType == type && IncludedRootProperties != null) {
+            foreach (var prop in props) {
+                if (prop.UnderlyingName == null ||
+                    !IncludedRootProperties.Contains(prop.UnderlyingName)) {
+                    prop.Ignored = true;
+                }
+            }
+        }
+
+        return props;
     }
 
     static readonly NullabilityInfoContext NullabilityContext = new();
