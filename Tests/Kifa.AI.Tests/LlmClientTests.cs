@@ -205,4 +205,66 @@ public class LlmClientTests {
         result.Info.Confidence.Should().Be(LlmConfidence.High);
         result.Info.Reason.Should().Be("None of the candidates match.");
     }
+
+    [Fact]
+    public void GeminiLlmClientRetriesOnTransient503AndSucceeds() {
+        var attempts = 0;
+        using var httpClient = new HttpClient(new StubHttpHandler((_, _) => {
+            attempts++;
+            if (attempts <= 2) {
+                return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable) {
+                    Content = new StringContent("{\"error\":{\"code\":503,\"status\":\"UNAVAILABLE\"}}",
+                        Encoding.UTF8, "application/json")
+                };
+            }
+
+            var okJson = new JObject {
+                ["modelVersion"] = "gemini-3.5-flash-lite",
+                ["candidates"] = new JArray {
+                    new JObject {
+                        ["content"] = new JObject {
+                            ["parts"] = new JArray {
+                                new JObject { ["text"] = "{\"choice\":\"Spagat#1\"}" }
+                            }
+                        }
+                    }
+                }
+            }.ToString(Formatting.None);
+            return new HttpResponseMessage(HttpStatusCode.OK) {
+                Content = new StringContent(okJson, Encoding.UTF8, "application/json")
+            };
+        }));
+
+        var client = new GeminiLlmClient(httpClient) {
+            Model = "gemini-3.5-flash-lite",
+            ApiKey = "test-gemini-key",
+            RetryDelay = TimeSpan.Zero
+        };
+
+        var response = client.Ask("Pick one.");
+        response.Should().NotBeNull();
+        response!.Value.Should().Be("{\"choice\":\"Spagat#1\"}");
+        attempts.Should().Be(3);
+    }
+
+    [Fact]
+    public void GeminiLlmClientDoesNotRetryOn400BadRequest() {
+        var attempts = 0;
+        using var httpClient = new HttpClient(new StubHttpHandler((_, _) => {
+            attempts++;
+            return new HttpResponseMessage(HttpStatusCode.BadRequest) {
+                Content = new StringContent("{\"error\":{\"code\":400}}", Encoding.UTF8,
+                    "application/json")
+            };
+        }));
+
+        var client = new GeminiLlmClient(httpClient) {
+            Model = "gemini-3.5-flash-lite",
+            ApiKey = "test-gemini-key",
+            RetryDelay = TimeSpan.Zero
+        };
+
+        client.Ask("Pick one.").Should().BeNull();
+        attempts.Should().Be(1);
+    }
 }

@@ -1,7 +1,10 @@
 using System;
 using System.Linq;
+using System.Net;
 using System.Net.Http;
 using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using NLog;
@@ -23,6 +26,8 @@ public class GeminiLlmClient : LlmClient {
     public string Model { get; set; } = DefaultModel;
     public string? ApiKey { get; set; } = DefaultApiKey;
     public int TimeoutSeconds { get; set; } = 60;
+    public int MaxRetries { get; set; } = 3;
+    public TimeSpan RetryDelay { get; set; } = TimeSpan.FromSeconds(2);
 
     readonly HttpClient? customClient;
 
@@ -65,47 +70,77 @@ public class GeminiLlmClient : LlmClient {
             };
         }
 
+        var payloadJson = payload.ToString(Formatting.None);
+
         HttpClient? ownedClient = null;
         var client = customClient ?? (ownedClient = new HttpClient {
             Timeout = TimeSpan.FromSeconds(TimeoutSeconds)
         });
         using var _ = ownedClient;
 
-        using var request = new HttpRequestMessage(HttpMethod.Post, url) {
-            Content = new StringContent(payload.ToString(Formatting.None), Encoding.UTF8,
-                "application/json")
-        };
-        request.Headers.Add("x-goog-api-key", apiKey);
+        for (var attempt = 0; attempt <= MaxRetries; attempt++) {
+            using var request = new HttpRequestMessage(HttpMethod.Post, url) {
+                Content = new StringContent(payloadJson, Encoding.UTF8, "application/json")
+            };
+            request.Headers.Add("x-goog-api-key", apiKey);
 
-        try {
-            using var response = client.SendAsync(request).GetAwaiter().GetResult();
-            var body = response.Content.ReadAsStringAsync().GetAwaiter().GetResult();
-            if (!response.IsSuccessStatusCode) {
-                Logger.Warn($"GeminiLlmClient failed ({(int) response.StatusCode}): {body}");
+            try {
+                using var response = client.SendAsync(request).GetAwaiter().GetResult();
+                var body = response.Content.ReadAsStringAsync().GetAwaiter().GetResult();
+                if (!response.IsSuccessStatusCode) {
+                    var retryable = response.StatusCode == HttpStatusCode.TooManyRequests ||
+                                    (int) response.StatusCode >= 500;
+                    Logger.Warn(
+                        $"GeminiLlmClient failed ({(int) response.StatusCode}, attempt {attempt + 1}/{MaxRetries + 1}): {body}");
+                    if (retryable && attempt < MaxRetries) {
+                        SleepBeforeRetry(attempt);
+                        continue;
+                    }
+
+                    return null;
+                }
+
+                var root = JObject.Parse(body);
+                var parts = root["candidates"]?[0]?["content"]?["parts"] as JArray;
+                if (parts == null) {
+                    return null;
+                }
+
+                var content = string.Concat(parts
+                    .OfType<JObject>()
+                    .Where(p => p["thought"]?.Value<bool>() != true)
+                    .Select(p => p["text"]?.Value<string>())
+                    .Where(t => !string.IsNullOrEmpty(t))).Trim();
+                if (string.IsNullOrWhiteSpace(content)) {
+                    return null;
+                }
+
+                var modelVersion = root["modelVersion"]?.Value<string>();
+                var modelTag = !string.IsNullOrWhiteSpace(modelVersion) ? modelVersion : Model;
+                return new LlmResponse(content, $"gemini:{modelTag}");
+            } catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException) {
+                Logger.Warn(ex,
+                    $"GeminiLlmClient transient error (attempt {attempt + 1}/{MaxRetries + 1}).");
+                if (attempt < MaxRetries) {
+                    SleepBeforeRetry(attempt);
+                    continue;
+                }
+
+                return null;
+            } catch (Exception ex) {
+                Logger.Warn(ex, "GeminiLlmClient error.");
                 return null;
             }
-
-            var root = JObject.Parse(body);
-            var parts = root["candidates"]?[0]?["content"]?["parts"] as JArray;
-            if (parts == null) {
-                return null;
-            }
-
-            var content = string.Concat(parts
-                .OfType<JObject>()
-                .Where(p => p["thought"]?.Value<bool>() != true)
-                .Select(p => p["text"]?.Value<string>())
-                .Where(t => !string.IsNullOrEmpty(t))).Trim();
-            if (string.IsNullOrWhiteSpace(content)) {
-                return null;
-            }
-
-            var modelVersion = root["modelVersion"]?.Value<string>();
-            var modelTag = !string.IsNullOrWhiteSpace(modelVersion) ? modelVersion : Model;
-            return new LlmResponse(content, $"gemini:{modelTag}");
-        } catch (Exception ex) {
-            Logger.Warn(ex, "GeminiLlmClient error.");
-            return null;
         }
+
+        return null;
+    }
+
+    void SleepBeforeRetry(int attempt) {
+        if (RetryDelay <= TimeSpan.Zero) {
+            return;
+        }
+
+        Thread.Sleep(TimeSpan.FromTicks(RetryDelay.Ticks * (1L << Math.Min(attempt, 10))));
     }
 }
