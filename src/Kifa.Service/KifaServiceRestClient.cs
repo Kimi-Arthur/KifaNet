@@ -157,7 +157,7 @@ public class KifaServiceRestClient<TDataModel> : BaseKifaServiceClient<TDataMode
 
             var result = KifaServiceRestClient.Client
                              .GetObject<SortedDictionary<string, TDataModel>>(request) ??
-                         new SortedDictionary<string, TDataModel>();
+                         new SortedDictionary<string, TDataModel>(StringComparer.Ordinal);
             foreach (var kv in result) {
                 kv.Value.Id = kv.Key;
             }

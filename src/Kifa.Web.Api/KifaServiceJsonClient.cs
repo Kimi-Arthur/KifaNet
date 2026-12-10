@@ -130,13 +130,13 @@ public partial class KifaServiceJsonClient<TDataModel> : BaseKifaServiceClient<T
         if (File.Exists(subFolder + ".json")) {
             Logger.Trace($"{subFolder} is actually a file. Return one element instead.");
             var data = Get(subFolder[prefix.Length..], options);
-            return new SortedDictionary<string, TDataModel> {
+            return new SortedDictionary<string, TDataModel>(StringComparer.Ordinal) {
                 { data.Id, data }
             };
         }
 
         if (!Directory.Exists(subFolder)) {
-            return new SortedDictionary<string, TDataModel>();
+            return new SortedDictionary<string, TDataModel>(StringComparer.Ordinal);
         }
 
         Logger.Trace($"List folder {subFolder}");
@@ -186,7 +186,7 @@ public partial class KifaServiceJsonClient<TDataModel> : BaseKifaServiceClient<T
                 value.Metadata.Checked().Linking.Checked().Target = value.Id;
                 value.Id = i.Key;
                 return FormatData(value, options, skipId: true);
-            }));
+            }), StringComparer.Ordinal);
     }
 
     public override TDataModel? Get(string id, KifaDataOptions? options = null) {

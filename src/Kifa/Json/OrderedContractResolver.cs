@@ -34,6 +34,29 @@ public class OrderedContractResolver : DefaultContractResolver {
         return props;
     }
 
+    // Default string-keyed sorted collections to Ordinal so serialized/deserialized maps and sets
+    // have deterministic, locale-independent order; UI callers re-sort with a culture on display.
+    protected override JsonDictionaryContract CreateDictionaryContract(Type objectType) {
+        var contract = base.CreateDictionaryContract(objectType);
+        if (contract.CreatedType is { IsGenericType: true } created &&
+            created.GetGenericTypeDefinition() == typeof(SortedDictionary<,>) &&
+            created.GetGenericArguments()[0] == typeof(string)) {
+            contract.DefaultCreator =
+                () => Activator.CreateInstance(created, StringComparer.Ordinal)!;
+        }
+
+        return contract;
+    }
+
+    protected override JsonArrayContract CreateArrayContract(Type objectType) {
+        var contract = base.CreateArrayContract(objectType);
+        if (contract.CreatedType == typeof(SortedSet<string>)) {
+            contract.DefaultCreator = () => new SortedSet<string>(StringComparer.Ordinal);
+        }
+
+        return contract;
+    }
+
     static readonly NullabilityInfoContext NullabilityContext = new();
 
     protected override JsonProperty CreateProperty(MemberInfo member,

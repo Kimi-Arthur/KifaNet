@@ -80,4 +80,25 @@ public class JsonSerializationTests {
         Assert.Equal(TimeSpan.Zero, nullableDict["present"].Checked().Offset);
         Assert.Null(nullableDict["missing"]);
     }
+
+    class NestedSortedContainer {
+        public SortedDictionary<string, int> Map { get; set; } = new();
+    }
+
+    [Fact]
+    public void SortedCollectionsDeserializeWithOrdinalComparerTest() {
+        var dict = "{\"b\":1,\"a\":2,\"B\":3,\"Ä\":4,\"…\":5}"
+            .FromJson<SortedDictionary<string, int>>().Checked();
+        Assert.Same(StringComparer.Ordinal, dict.Comparer);
+        Assert.Equal(["B", "a", "b", "Ä", "…"], dict.Keys);
+
+        var set = "[\"b\",\"a\",\"B\",\"Ä\"]".FromJson<SortedSet<string>>().Checked();
+        Assert.Same(StringComparer.Ordinal, set.Comparer);
+        Assert.Equal(["B", "a", "b", "Ä"], set);
+
+        var nested = "{\"map\":{\"b\":1,\"a\":2,\"B\":3,\"Ä\":4}}"
+            .FromJson<NestedSortedContainer>().Checked();
+        Assert.Same(StringComparer.Ordinal, nested.Map.Comparer);
+        Assert.Equal(["B", "a", "b", "Ä"], nested.Map.Keys);
+    }
 }
