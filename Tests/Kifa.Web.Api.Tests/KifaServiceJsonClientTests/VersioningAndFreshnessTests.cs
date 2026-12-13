@@ -970,6 +970,41 @@ public class VersioningAndFreshnessTests : IDisposable {
     }
 
     [Fact]
+    public void UpdateOnNonFillableModelDoesNotSetVersionOrLastRefreshed() {
+        const string id = nameof(UpdateOnNonFillableModelDoesNotSetVersionOrLastRefreshed);
+        var nonFillableClient = new KifaServiceJsonClient<NonUpstreamDataModel> {
+            DataFolder = folder
+        };
+
+        nonFillableClient.Set(new NonUpstreamDataModel {
+            Id = id,
+            Content = "v1"
+        }).Status.Should().Be(KifaActionStatus.OK);
+
+        var initial = nonFillableClient.Get(id)!;
+        initial.Content.Should().Be("v1");
+        initial.Metadata.Should().BeNull();
+
+        nonFillableClient.Update(new NonUpstreamDataModel {
+            Id = id,
+            Content = "v2"
+        }).Status.Should().Be(KifaActionStatus.OK);
+
+        var updated = nonFillableClient.Get(id)!;
+        updated.Content.Should().Be("v2");
+        updated.Metadata.Should().BeNull();
+
+        nonFillableClient.Update(new NonUpstreamDataModel {
+            Id = id,
+            Content = "v2"
+        }).Status.Should().Be(KifaActionStatus.OK);
+
+        var unchanged = nonFillableClient.Get(id)!;
+        unchanged.Content.Should().Be("v2");
+        unchanged.Metadata.Should().BeNull();
+    }
+
+    [Fact]
     public void UpdateWhenUpstreamIsGoneMarksRemovedInMetadataAndKeepsPatchedData() {
         const string id = nameof(UpdateWhenUpstreamIsGoneMarksRemovedInMetadataAndKeepsPatchedData);
         client.Set(new TestFillDataModel {

@@ -624,26 +624,26 @@ public partial class KifaServiceJsonClient<TDataModel> : BaseKifaServiceClient<T
 
     void UpdateTarget(TDataModel original, TDataModel update) {
         var merged = original.Merge(update);
-        var contentChanged = !merged.Equals(original);
         var data = merged;
 
-        var wasDue = data.NeedRefresh();
+        if (data.RefreshInterval != RefreshIntervals.None) {
+            var contentChanged = !merged.Equals(original);
+            var wasDue = data.NeedRefresh();
 
-        // Changed inputs may affect other fields, so Fill() even if still fresh.
-        Fill(ref data, forceFill: contentChanged);
+            // Changed inputs may affect other fields, so Fill() even if still fresh.
+            Fill(ref data, forceFill: contentChanged);
 
-        // Unchanged content that was not due for Fill() was just confirmed current by the
-        // caller, so only LastRefreshed moves (Version tracks content and stays).
-        if (!contentChanged && !wasDue &&
-            data.RefreshInterval != RefreshIntervals.None &&
-            data.Metadata?.Version != null) {
-            data.Metadata.LastRefreshed = DateTimeOffset.UtcNow;
-        }
+            // Unchanged content that was not due for Fill() was just confirmed current by the
+            // caller, so only LastRefreshed moves (Version tracks content and stays).
+            if (!contentChanged && !wasDue && data.Metadata?.Version != null) {
+                data.Metadata.LastRefreshed = DateTimeOffset.UtcNow;
+            }
 
-        // Version tracks the final content (after Fill) compared to what was stored.
-        if (contentChanged && !data.Equals(original)) {
-            data.Metadata ??= new DataMetadata();
-            data.Metadata.Version = DateTimeOffset.UtcNow;
+            // Version tracks the final content (after Fill) compared to what was stored.
+            if (contentChanged && !data.Equals(original)) {
+                data.Metadata ??= new DataMetadata();
+                data.Metadata.Version = DateTimeOffset.UtcNow;
+            }
         }
 
         WriteTarget(data);
