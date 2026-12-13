@@ -9,6 +9,9 @@ namespace Kifa.Web.Api;
 public class FixOptions {
     // Fields to merge content. Currently only IDictionary is supported.
     public HashSet<string> FieldsToMerge { get; set; } = new();
+
+    // Clear Metadata.Version and Metadata.LastRefreshed on non-fillable (RefreshIntervals.None) models.
+    public bool ClearRefreshMetadata { get; set; }
 }
 
 public partial class KifaServiceJsonClient<TDataModel> {
@@ -28,8 +31,15 @@ public partial class KifaServiceJsonClient<TDataModel> {
             }
 
             overallResult.Add(item.Id, KifaActionResult.FromAction(() => {
+                if (options.ClearRefreshMetadata &&
+                    item.RefreshInterval == RefreshIntervals.None &&
+                    item.Metadata != null) {
+                    item.Metadata.Version = null;
+                    item.Metadata.LastRefreshed = null;
+                }
+
                 try {
-                    WriteTarget(item, checkAllLinks: true);
+                    WriteTarget(item, checkAllLinks: true, onlyIfChanged: true);
                 } catch (VirtualLinkAlreadyExistsException ex) {
                     Logger.Debug(ex,
                         $"Item {item.Id} ({item.RealId})'s virtual link is already linked.");
@@ -107,7 +117,14 @@ public partial class KifaServiceJsonClient<TDataModel> {
                             $"{item.RealId} and {targetItem.RealId} have conflicting values for {property.Name}: {newValue} vs {oldValue}");
                     }
 
-                    WriteTarget(targetItem, checkAllLinks: true);
+                    if (options.ClearRefreshMetadata &&
+                        targetItem.RefreshInterval == RefreshIntervals.None &&
+                        targetItem.Metadata != null) {
+                        targetItem.Metadata.Version = null;
+                        targetItem.Metadata.LastRefreshed = null;
+                    }
+
+                    WriteTarget(targetItem, checkAllLinks: true, onlyIfChanged: true);
 
                     Write(new TDataModel {
                         Id = item.Id,

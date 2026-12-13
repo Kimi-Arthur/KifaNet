@@ -1005,6 +1005,65 @@ public class VersioningAndFreshnessTests : IDisposable {
     }
 
     [Fact]
+    public void FixLinksWithClearRefreshMetadataClearsNonFillableOnlyAndSkipsUnchangedFiles() {
+        var nonFillableClient = new KifaServiceJsonClient<NonUpstreamDataModel> {
+            DataFolder = folder
+        };
+        const string dirtyId = "dirty_non_fillable";
+        const string cleanId = "clean_non_fillable";
+        var now = DateTimeOffset.UtcNow;
+
+        nonFillableClient.Set(new NonUpstreamDataModel {
+            Id = dirtyId,
+            Content = "v1",
+            Metadata = new DataMetadata {
+                Version = now.AddMinutes(-5),
+                LastRefreshed = now
+            }
+        }).Status.Should().Be(KifaActionStatus.OK);
+
+        nonFillableClient.Set(new NonUpstreamDataModel {
+            Id = cleanId,
+            Content = "v1"
+        }).Status.Should().Be(KifaActionStatus.OK);
+
+        var dirtyPath = $"{folder}/non_upstream_items/{dirtyId}.json";
+        var cleanPath = $"{folder}/non_upstream_items/{cleanId}.json";
+        var sentinelTime = new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        File.SetLastWriteTimeUtc(dirtyPath, sentinelTime);
+        File.SetLastWriteTimeUtc(cleanPath, sentinelTime);
+
+        // Default FixOptions does not clear metadata and skips rewriting unchanged files.
+        nonFillableClient.FixLinks(new FixOptions()).Status.Should().Be(KifaActionStatus.OK);
+        File.GetLastWriteTimeUtc(dirtyPath).Should().Be(sentinelTime);
+        File.GetLastWriteTimeUtc(cleanPath).Should().Be(sentinelTime);
+        nonFillableClient.Get(dirtyId)!.Metadata!.Version.Should().NotBeNull();
+
+        // ClearRefreshMetadata clears Version/LastRefreshed on dirty item and still skips clean item.
+        nonFillableClient.FixLinks(new FixOptions {
+            ClearRefreshMetadata = true
+        }).Status.Should().Be(KifaActionStatus.OK);
+
+        File.GetLastWriteTimeUtc(dirtyPath).Should().BeAfter(sentinelTime);
+        File.GetLastWriteTimeUtc(cleanPath).Should().Be(sentinelTime);
+        nonFillableClient.Get(dirtyId)!.Metadata.Should().BeNull();
+        File.ReadAllText(dirtyPath).Should().NotContain("metadata");
+
+        // Fillable models keep their Version/LastRefreshed even when ClearRefreshMetadata is true.
+        const string fillableId = "fillable_item";
+        client.Set(new TestFillDataModel {
+            Id = fillableId,
+            RemoteSourceContent = "a"
+        }).Status.Should().Be(KifaActionStatus.OK);
+        var versionBefore = client.Get(fillableId)!.Metadata!.Version;
+
+        client.FixLinks(new FixOptions {
+            ClearRefreshMetadata = true
+        }).Status.Should().Be(KifaActionStatus.OK);
+        client.Get(fillableId)!.Metadata!.Version.Should().Be(versionBefore);
+    }
+
+    [Fact]
     public void UpdateWhenUpstreamIsGoneMarksRemovedInMetadataAndKeepsPatchedData() {
         const string id = nameof(UpdateWhenUpstreamIsGoneMarksRemovedInMetadataAndKeepsPatchedData);
         client.Set(new TestFillDataModel {

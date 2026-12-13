@@ -1084,13 +1084,18 @@ public partial class KifaServiceJsonClient<TDataModel> : BaseKifaServiceClient<T
     }
 
     void WriteTarget(TDataModel data, SortedSet<string>? originalVirtualLinks = null,
-        bool checkAllLinks = false) {
+        bool checkAllLinks = false, bool onlyIfChanged = false) {
         WriteVirtualLinks(data,
             originalVirtualLinks ??
             data.Metadata?.Linking?.VirtualLinks ?? new SortedSet<string>(),
             checkAllLinks);
+        var expectedRaw = $"{ToTargetDiskJson(data)}\n";
+        if (onlyIfChanged && ReadRaw(data.RealId) == expectedRaw) {
+            return;
+        }
+
         WriteExternalProperties(data);
-        WriteRaw($"{ToTargetDiskJson(data)}\n", data.RealId);
+        WriteRaw(expectedRaw, data.RealId);
     }
 
     void WriteExternalProperties(TDataModel data) {
