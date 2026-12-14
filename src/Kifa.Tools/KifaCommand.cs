@@ -197,6 +197,7 @@ public abstract partial class KifaCommand {
             Logger.Error(ex, "Failed to log summary during forced exit.");
         }
 
+        ConsoleProgressManager.Clear();
         KifaShutdown.RunCleanups();
         Environment.Exit(130);
     }
@@ -342,6 +343,7 @@ public abstract partial class KifaCommand {
 
             return 1;
         } finally {
+            ConsoleProgressManager.Clear();
             KifaShutdown.RunCleanups();
             Console.CancelKeyPress -= cancelHandler;
             tstpRegistration?.Dispose();
