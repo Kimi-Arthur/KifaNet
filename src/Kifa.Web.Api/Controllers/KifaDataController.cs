@@ -85,8 +85,11 @@ public class KifaDataController<TDataModel, TServiceClient> : ControllerBase
     public KifaApiActionResult Delete([FromBody] List<string> ids) => Client.Delete(ids);
 
     [HttpGet("$fix")]
+    public KifaApiActionResult FixGet([FromQuery] FixOptions? options)
+        => Client.FixLinks(options);
+
     [HttpPost("$fix")]
-    public KifaApiActionResult Fix([FromBody] FixOptions? options)
+    public KifaApiActionResult FixPost([FromBody] FixOptions? options)
         => Client.FixLinks(options);
 }
 
