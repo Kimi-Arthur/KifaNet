@@ -24,8 +24,8 @@ public class Anime : DataModel, WithModelId<Anime>, Formattable, WithFormatInfo,
         public string? Format(string id, int seasonId, int episodeId)
             => Call<string?>("format", new Dictionary<string, string> {
                 { "id", id },
-                { "seasonId", seasonId.ToString() },
-                { "episodeId", episodeId.ToString() }
+                { "season_id", seasonId.ToString() },
+                { "episode_id", episodeId.ToString() }
             });
     }
 

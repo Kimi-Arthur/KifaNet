@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Formatters;
 using Microsoft.AspNetCore.Mvc.Infrastructure;
+using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -32,6 +33,23 @@ public class Startup {
             options.Filters.Add<UserFilter>();
             options.Filters.Add<KifaExceptionFilter>();
             options.EnableEndpointRouting = false;
+
+            // Bind query parameters using snake_case (matching KifaDataOptions.GetUrlParameters()
+            // and JSON SnakeCaseNamingStrategy).
+            var queryIndex = -1;
+            for (var i = 0; i < options.ValueProviderFactories.Count; i++) {
+                if (options.ValueProviderFactories[i] is QueryStringValueProviderFactory) {
+                    queryIndex = i;
+                    break;
+                }
+            }
+
+            if (queryIndex >= 0) {
+                options.ValueProviderFactories[queryIndex] =
+                    new SnakeCaseQueryStringValueProviderFactory();
+            } else {
+                options.ValueProviderFactories.Add(new SnakeCaseQueryStringValueProviderFactory());
+            }
 
             options.InputFormatters.Add(new YamlInputFormatter(new YamlFormatterOptions()));
             options.OutputFormatters.Add(new YamlOutputFormatter(new YamlFormatterOptions()));

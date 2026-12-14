@@ -46,7 +46,7 @@ GET {{server}}/api/tv_shows/仙剑奇侠传
 Accept: application/json
 
 ### Format
-GET {{server}}/api/tv_shows/$format?id=Friends&seasonId=9&episodeIds=23,24
+GET {{server}}/api/tv_shows/$format?id=Friends&season_id=9&episode_ids=23,24
 Accept: application/x-yaml
 
 ### TMDB series
