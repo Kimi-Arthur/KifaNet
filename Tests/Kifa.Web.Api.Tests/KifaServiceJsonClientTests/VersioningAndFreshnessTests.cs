@@ -1046,7 +1046,9 @@ public class VersioningAndFreshnessTests : IDisposable {
             ClearRefreshMetadata = true
         });
         clearResult.Status.Should().Be(KifaActionStatus.OK);
-        clearResult.Results.Should().ContainSingle(r => r.Item == dirtyId && r.Result.Status == KifaActionStatus.OK);
+        clearResult.Results.Should().ContainSingle(r =>
+            r.Item == dirtyId && r.Result.Status == KifaActionStatus.OK &&
+            r.Result.Message == "Cleared refresh metadata");
 
         File.GetLastWriteTimeUtc(dirtyPath).Should().BeAfter(sentinelTime);
         File.GetLastWriteTimeUtc(cleanPath).Should().Be(sentinelTime);

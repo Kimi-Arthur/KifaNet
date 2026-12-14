@@ -26,17 +26,36 @@ public partial class KifaServiceJsonClient<TDataModel> {
                 continue;
             }
 
-            var rewritten = false;
+            var changes = new List<string>();
             var itemResult = KifaActionResult.FromAction(() => {
+                var clearedRefreshMetadata = false;
                 if (options.ClearRefreshMetadata &&
                     item.RefreshInterval == RefreshIntervals.None &&
-                    item.Metadata != null) {
+                    item.Metadata != null &&
+                    (item.Metadata.Version != null || item.Metadata.LastRefreshed != null)) {
                     item.Metadata.Version = null;
                     item.Metadata.LastRefreshed = null;
+                    clearedRefreshMetadata = true;
                 }
 
                 try {
-                    rewritten = WriteTarget(item, checkAllLinks: true, onlyIfChanged: true);
+                    var (targetRewritten, addedLinks, removedLinks) =
+                        WriteTarget(item, checkAllLinks: true, onlyIfChanged: true);
+                    if (clearedRefreshMetadata) {
+                        changes.Add("Cleared refresh metadata");
+                    }
+
+                    if (addedLinks.Count > 0) {
+                        changes.Add($"Created virtual link(s): {string.Join(", ", addedLinks)}");
+                    }
+
+                    if (removedLinks.Count > 0) {
+                        changes.Add($"Removed virtual link(s): {string.Join(", ", removedLinks)}");
+                    }
+
+                    if (targetRewritten && changes.Count == 0) {
+                        changes.Add("Rewrote JSON");
+                    }
                 } catch (VirtualLinkAlreadyExistsException ex) {
                     Logger.Debug(ex,
                         $"Item {item.Id} ({item.RealId})'s virtual link is already linked.");
@@ -131,11 +150,14 @@ public partial class KifaServiceJsonClient<TDataModel> {
                             }
                         }
                     });
-                    rewritten = true;
+                    changes.Add($"Merged into {targetItem.RealId}");
                 }
             });
 
-            if (rewritten || itemResult.Status != KifaActionStatus.OK) {
+            if (itemResult.Status != KifaActionStatus.OK) {
+                overallResult.Add(item.Id, itemResult);
+            } else if (changes.Count > 0) {
+                itemResult.Message = string.Join("; ", changes);
                 overallResult.Add(item.Id, itemResult);
             }
         }

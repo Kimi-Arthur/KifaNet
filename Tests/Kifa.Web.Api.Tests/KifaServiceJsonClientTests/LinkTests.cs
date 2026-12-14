@@ -382,6 +382,8 @@ public class LinkTests : IDisposable {
 
         var result = client.FixLinks(new FixOptions());
         result.Status.Should().Be(KifaActionStatus.OK);
+        ((KifaBatchActionResult) result).Results.Should().ContainSingle(r
+            => r.Item == id && r.Result.Message == "Created virtual link(s): /$/raw data");
 
         var virtualItem = client.Get("/$/raw data");
         virtualItem.Should().NotBeNull();
@@ -406,6 +408,8 @@ public class LinkTests : IDisposable {
 
         var result = client.FixLinks(new FixOptions());
         result.Status.Should().Be(KifaActionStatus.OK);
+        ((KifaBatchActionResult) result).Results.Should().ContainSingle(r
+            => r.Item == id && r.Result.Message == "Created virtual link(s): /$/raw data");
 
         File.Exists(virtualPath).Should().BeTrue();
         var virtualItem = client.Get("/$/raw data");
@@ -480,6 +484,8 @@ public class LinkTests : IDisposable {
             FieldsToMerge = ["ExtraDict"]
         });
         result.Status.Should().Be(KifaActionStatus.OK);
+        ((KifaBatchActionResult) result).Results.Should().ContainSingle(r
+            => r.Item == id2 && r.Result.Message == $"Merged into {id1}");
 
         var item1 = client.Get(id1);
         item1.Should().NotBeNull();
