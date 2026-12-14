@@ -443,8 +443,7 @@ public class LinkTests : IDisposable {
 
         var batchResult = result as KifaBatchActionResult;
         batchResult.Should().NotBeNull();
-        batchResult!.Results.First(r => r.Item == id1).Result.Status.Should()
-            .Be(KifaActionStatus.OK);
+        batchResult!.Results.Should().NotContain(r => r.Item == id1);
         var item2Result = batchResult.Results.First(r => r.Item == id2).Result;
         item2Result.Status.Should().Be(KifaActionStatus.Error);
         item2Result.Message.Should().Contain("conflicting values for OtherProp");

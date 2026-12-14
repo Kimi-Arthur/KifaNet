@@ -1033,16 +1033,20 @@ public class VersioningAndFreshnessTests : IDisposable {
         File.SetLastWriteTimeUtc(dirtyPath, sentinelTime);
         File.SetLastWriteTimeUtc(cleanPath, sentinelTime);
 
-        // Default FixOptions does not clear metadata and skips rewriting unchanged files.
-        nonFillableClient.FixLinks(new FixOptions()).Status.Should().Be(KifaActionStatus.OK);
+        // Default FixOptions does not clear metadata and skips rewriting unchanged files (and omits them from results).
+        var noOpResult = (KifaBatchActionResult) nonFillableClient.FixLinks(new FixOptions());
+        noOpResult.Status.Should().Be(KifaActionStatus.Skipped);
+        noOpResult.Results.Should().BeEmpty();
         File.GetLastWriteTimeUtc(dirtyPath).Should().Be(sentinelTime);
         File.GetLastWriteTimeUtc(cleanPath).Should().Be(sentinelTime);
         nonFillableClient.Get(dirtyId)!.Metadata!.Version.Should().NotBeNull();
 
-        // ClearRefreshMetadata clears Version/LastRefreshed on dirty item and still skips clean item.
-        nonFillableClient.FixLinks(new FixOptions {
+        // ClearRefreshMetadata clears Version/LastRefreshed on dirty item, skips clean item, and reports only rewritten rows.
+        var clearResult = (KifaBatchActionResult) nonFillableClient.FixLinks(new FixOptions {
             ClearRefreshMetadata = true
-        }).Status.Should().Be(KifaActionStatus.OK);
+        });
+        clearResult.Status.Should().Be(KifaActionStatus.OK);
+        clearResult.Results.Should().ContainSingle(r => r.Item == dirtyId && r.Result.Status == KifaActionStatus.OK);
 
         File.GetLastWriteTimeUtc(dirtyPath).Should().BeAfter(sentinelTime);
         File.GetLastWriteTimeUtc(cleanPath).Should().Be(sentinelTime);
@@ -1057,9 +1061,11 @@ public class VersioningAndFreshnessTests : IDisposable {
         }).Status.Should().Be(KifaActionStatus.OK);
         var versionBefore = client.Get(fillableId)!.Metadata!.Version;
 
-        client.FixLinks(new FixOptions {
+        var fillableResult = (KifaBatchActionResult) client.FixLinks(new FixOptions {
             ClearRefreshMetadata = true
-        }).Status.Should().Be(KifaActionStatus.OK);
+        });
+        fillableResult.Status.Should().Be(KifaActionStatus.Skipped);
+        fillableResult.Results.Should().BeEmpty();
         client.Get(fillableId)!.Metadata!.Version.Should().Be(versionBefore);
     }
 

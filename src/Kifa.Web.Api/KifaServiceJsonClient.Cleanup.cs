@@ -23,14 +23,11 @@ public partial class KifaServiceJsonClient<TDataModel> {
         var overallResult = new KifaBatchActionResult();
         foreach (var item in List().Values) {
             if (item.Metadata?.Linking?.Target != null) {
-                overallResult.Add(item.Id, new KifaActionResult {
-                    Status = KifaActionStatus.Skipped,
-                    Message = $"Item {item.Id} is a link to {item.RealId}."
-                });
                 continue;
             }
 
-            overallResult.Add(item.Id, KifaActionResult.FromAction(() => {
+            var rewritten = false;
+            var itemResult = KifaActionResult.FromAction(() => {
                 if (options.ClearRefreshMetadata &&
                     item.RefreshInterval == RefreshIntervals.None &&
                     item.Metadata != null) {
@@ -39,7 +36,7 @@ public partial class KifaServiceJsonClient<TDataModel> {
                 }
 
                 try {
-                    WriteTarget(item, checkAllLinks: true, onlyIfChanged: true);
+                    rewritten = WriteTarget(item, checkAllLinks: true, onlyIfChanged: true);
                 } catch (VirtualLinkAlreadyExistsException ex) {
                     Logger.Debug(ex,
                         $"Item {item.Id} ({item.RealId})'s virtual link is already linked.");
@@ -134,8 +131,13 @@ public partial class KifaServiceJsonClient<TDataModel> {
                             }
                         }
                     });
+                    rewritten = true;
                 }
-            }));
+            });
+
+            if (rewritten || itemResult.Status != KifaActionStatus.OK) {
+                overallResult.Add(item.Id, itemResult);
+            }
         }
 
         return overallResult;

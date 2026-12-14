@@ -478,11 +478,11 @@ public partial class KifaServiceJsonClient<TDataModel> : BaseKifaServiceClient<T
         });
     }
 
-    void WriteVirtualLinks(TDataModel data, SortedSet<string> originalVirtualLinks,
+    bool WriteVirtualLinks(TDataModel data, SortedSet<string> originalVirtualLinks,
         bool checkAllLinks = false) {
         var virtualLinks = data.GetVirtualLinks();
         if (virtualLinks.Count == 0 && originalVirtualLinks.Count == 0) {
-            return;
+            return false;
         }
 
         if (virtualLinks.Contains(data.RealId)) {
@@ -499,6 +499,7 @@ public partial class KifaServiceJsonClient<TDataModel> : BaseKifaServiceClient<T
             }
         }
 
+        var changed = false;
         using (AcquireLocks(virtualLinks.Union(originalVirtualLinks))) {
             var linksToCheck = checkAllLinks
                 ? virtualLinks.ToList()
@@ -518,8 +519,11 @@ public partial class KifaServiceJsonClient<TDataModel> : BaseKifaServiceClient<T
                     $"Some virtual links already exist, but not for {data.RealId}: {alreadyLinkedItems.Select(item => $"{item.Item} => {item.Existing?.RealId}").JoinBy(", ")}");
             }
 
-            var toRemoveLinks = originalVirtualLinks.Except(virtualLinks);
-            toRemoveLinks.ForEach(Remove);
+            var toRemoveLinks = originalVirtualLinks.Except(virtualLinks).ToList();
+            if (toRemoveLinks.Count > 0) {
+                toRemoveLinks.ForEach(Remove);
+                changed = true;
+            }
 
             foreach (var (item, existing) in states) {
                 if (existing == null) {
@@ -531,6 +535,7 @@ public partial class KifaServiceJsonClient<TDataModel> : BaseKifaServiceClient<T
                             }
                         }
                     });
+                    changed = true;
                 }
             }
 
@@ -542,6 +547,8 @@ public partial class KifaServiceJsonClient<TDataModel> : BaseKifaServiceClient<T
                 data.Metadata.Linking.VirtualLinks = null;
             }
         }
+
+        return changed;
     }
 
     public override KifaActionResult Update(TDataModel data) {
@@ -1083,19 +1090,20 @@ public partial class KifaServiceJsonClient<TDataModel> : BaseKifaServiceClient<T
         File.WriteAllText(path, content);
     }
 
-    void WriteTarget(TDataModel data, SortedSet<string>? originalVirtualLinks = null,
+    bool WriteTarget(TDataModel data, SortedSet<string>? originalVirtualLinks = null,
         bool checkAllLinks = false, bool onlyIfChanged = false) {
-        WriteVirtualLinks(data,
+        var linksChanged = WriteVirtualLinks(data,
             originalVirtualLinks ??
             data.Metadata?.Linking?.VirtualLinks ?? new SortedSet<string>(),
             checkAllLinks);
         var expectedRaw = $"{ToTargetDiskJson(data)}\n";
         if (onlyIfChanged && ReadRaw(data.RealId) == expectedRaw) {
-            return;
+            return linksChanged;
         }
 
         WriteExternalProperties(data);
         WriteRaw(expectedRaw, data.RealId);
+        return true;
     }
 
     void WriteExternalProperties(TDataModel data) {
