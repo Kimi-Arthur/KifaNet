@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Xunit;
 
 namespace Kifa.Service.Tests;
@@ -70,6 +71,58 @@ public class LinkTests {
             "{\"id\":\"dag\",\"a_list\":[{\"id\":\"shared\",\"my_value\":\"val\"},{\"id\":\"shared\",\"my_value\":\"val\"}]}",
             dag.ToJson());
     }
+
+    [Fact]
+    public void SubModelLinkTest() {
+        SubItem.Store["parent"] = [
+            new SubItem {
+                Id = "parent#1",
+                Label = "first"
+            }
+        ];
+        try {
+            var holder = new Holder {
+                Id = "holder",
+                Sub = "parent#1"
+            };
+            Assert.Equal("first", holder.Sub!.Data?.Label);
+            Assert.Equal("{\"id\":\"holder\",\"sub\":\"parent#1\"}", holder.ToJson());
+
+            holder.Sub.Expand();
+            Assert.Equal("{\"id\":\"holder\",\"sub\":{\"id\":\"parent#1\",\"label\":\"first\"}}",
+                holder.ToJson());
+            Assert.Equal("{\"id\":\"holder\",\"sub\":\"parent#1\"}", holder.ToDataJson());
+
+            var roundTripped = holder.ToJson().FromJson<Holder>();
+            Assert.NotNull(roundTripped?.Sub);
+            Assert.Equal("parent#1", roundTripped!.Sub!.Id);
+            Assert.Equal("first", roundTripped.Sub.Data?.Label);
+        } finally {
+            SubItem.Store.Clear();
+        }
+    }
+}
+
+class SubItem : Linkable<SubItem> {
+    public static readonly Dictionary<string, List<SubItem>> Store = new();
+
+    public string? Id { get; set; }
+    public string? Label { get; set; }
+
+    public static SubItem? GetTarget(string id, KifaDataOptions? options = null) {
+        var parentId = id.Split('#', 2)[0];
+        return Store.TryGetValue(parentId, out var items)
+            ? items.FirstOrDefault(s => s.Id == id)
+            : null;
+    }
+}
+
+class Holder : DataModel, WithModelId<Holder> {
+    public static string ModelId => "holders";
+
+    public override TimeSpan? RefreshInterval => RefreshIntervals.None;
+
+    public Link<SubItem>? Sub { get; set; }
 }
 
 class DataA : DataModel, WithModelId<DataA> {

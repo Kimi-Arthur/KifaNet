@@ -9,7 +9,7 @@ using YamlDotNet.Serialization;
 
 namespace Kifa.Service;
 
-public interface WithModelId<T> where T : DataModel, WithModelId<T> {
+public interface WithModelId<T> : Linkable<T> where T : DataModel, WithModelId<T> {
     public static abstract string ModelId { get; }
 
     // Default translation language of the base model file (e.g., Language.English for GermanWord).
@@ -22,6 +22,12 @@ public interface WithModelId<T> where T : DataModel, WithModelId<T> {
     // This is a useful fallback used in Link.Data.get.
     public static virtual KifaServiceClient<T> Client { get; set; } =
         new KifaServiceRestClient<T>();
+
+    // Explicit default implementation of Linkable<T>.GetTarget for all top-level DataModel types.
+    // Usage scope: only intended for generic Link<T> resolution (Data / Refresh / Expand);
+    // direct callers on concrete DataModel types should continue calling T.Client.Get(...).
+    static T? Linkable<T>.GetTarget(string id, KifaDataOptions? options)
+        => T.Client.Get(id, options);
 
     static Dictionary<string, PropertyInfo>? allProperties;
 

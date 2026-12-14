@@ -31,8 +31,24 @@ public class TestDataModelWithVirtualLinks : DataModel, WithModelId<TestDataMode
 
     public List<TestSubContainer>? SubItems { get; set; }
 
+    public List<TestLinkableSubItem>? LinkableSubItems { get; set; }
+
+    public Link<TestLinkableSubItem>? SubLink { get; set; }
+
     public class TestSubContainer {
         public Link<TestDataModelWithVirtualLinks>? Peer { get; set; }
+    }
+
+    public class TestLinkableSubItem : Linkable<TestLinkableSubItem> {
+        public string? Id { get; set; }
+        public string? Label { get; set; }
+        public Link<TestDataModelWithVirtualLinks>? Peer { get; set; }
+
+        public static TestLinkableSubItem? GetTarget(string id, KifaDataOptions? options = null) {
+            var parentId = id.Split('#', 2)[0];
+            return Client.Get(parentId, options)?.LinkableSubItems
+                ?.FirstOrDefault(s => s.Id == id);
+        }
     }
 
     public override TimeSpan? RefreshInterval => RefreshIntervals.Infinity;
@@ -648,6 +664,50 @@ public class LinkTests : IDisposable {
         deserializedMixed.Peers[0].Data!.Data.Should().Be("Actor 1");
         deserializedMixed.Peers[1].Id.Should().Be("nonexistent_actor");
         deserializedMixed.Peers[1].Data.Should().BeNull();
+    }
+
+    [Fact]
+    public void SubModelLinkedFieldsTest() {
+        client.Set(new TestDataModelWithVirtualLinks {
+            Id = "sub_peer",
+            Data = "Sub Peer Data"
+        });
+        client.Set(new TestDataModelWithVirtualLinks {
+            Id = "sub_parent",
+            LinkableSubItems = [
+                new TestDataModelWithVirtualLinks.TestLinkableSubItem {
+                    Id = "sub_parent#1",
+                    Label = "Sub Item 1",
+                    Peer = "sub_peer"
+                }
+            ]
+        });
+        client.Set(new TestDataModelWithVirtualLinks {
+            Id = "sub_holder",
+            SubLink = "sub_parent#1"
+        });
+
+        // Expanding sub_link resolves the embedded sub-item via Linkable<T>.GetTarget.
+        var oneHop = client.Get("sub_holder", new KifaDataOptions {
+            LinkedFields = ["sub_link"]
+        })!;
+        var oneHopJson = oneHop.ToJson();
+        oneHopJson.Should().Contain("\"id\":\"sub_parent#1\"")
+            .And.Contain("\"label\":\"Sub Item 1\"")
+            .And.Contain("\"peer\":\"sub_peer\"");
+
+        var roundTripped = oneHopJson.FromJson<TestDataModelWithVirtualLinks>()!;
+        roundTripped.SubLink.Should().NotBeNull();
+        roundTripped.SubLink!.Id.Should().Be("sub_parent#1");
+        roundTripped.SubLink.Data!.Label.Should().Be("Sub Item 1");
+
+        // Chained linked_fields traverses into the expanded Linkable<T> sub-item.
+        var twoHops = client.Get("sub_holder", new KifaDataOptions {
+            LinkedFields = ["sub_link.peer"]
+        })!;
+        var twoHopsJson = twoHops.ToJson();
+        twoHopsJson.Should().Contain("\"id\":\"sub_peer\"")
+            .And.Contain("\"data\":\"Sub Peer Data\"");
     }
 
     [Fact]
