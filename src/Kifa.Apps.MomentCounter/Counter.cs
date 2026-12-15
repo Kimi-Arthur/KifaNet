@@ -6,6 +6,7 @@ namespace Kifa.Apps.MomentCounter;
 
 public class Counter : DataModel, WithModelId<Counter> {
     public static string ModelId => "moment_counter/counters";
+    public static bool HasHierarchicalIds => true;
 
     public static KifaServiceClient<Counter> Client { get; set; } =
         new KifaServiceRestClient<Counter>();

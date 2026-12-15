@@ -10,6 +10,7 @@ namespace Kifa.Infos;
 
 public class Series : DataModel, WithModelId<Series>, Formattable, WithFormatInfo, ItemProvider {
     public static string ModelId => "series";
+    public static bool HasHierarchicalIds => true;
 
     public override TimeSpan? RefreshInterval => RefreshIntervals.None;
 

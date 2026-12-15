@@ -7,6 +7,7 @@ namespace Kifa.IO;
 
 public class FileIdInfo : DataModel, WithModelId<FileIdInfo> {
     public static string ModelId => "file_ids";
+    public static bool HasHierarchicalIds => true;
 
     public static KifaServiceClient<FileIdInfo> Client { get; set; } =
         new KifaServiceRestClient<FileIdInfo>();

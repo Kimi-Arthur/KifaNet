@@ -19,6 +19,11 @@ public interface WithModelId<T> : Linkable<T> where T : DataModel, WithModelId<T
     // target, and manual Link() is disabled for this model.
     public static virtual bool HasFirstClassVirtualLinks => false;
 
+    // When true, '/' in Id represents nested folders on disk (e.g., FileInformation, Series).
+    // When false (default), IDs are stored flat with '/' normalized to '_' in filenames
+    // (preserving leading DataModel.VirtualLinkPrefix "/$/" for virtual-link subfolders).
+    public static virtual bool HasHierarchicalIds => false;
+
     // This is a useful fallback used in Link.Data.get.
     public static virtual KifaServiceClient<T> Client { get; set; } =
         new KifaServiceRestClient<T>();

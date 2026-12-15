@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using Kifa.Service;
@@ -45,7 +46,7 @@ public class KifaDataController<TDataModel, TServiceClient> : ControllerBase
 
     // Instead of Uri.UnescapeDataString, only "/" should be unescaped as asp.net already unescaped
     // others for parameters in url path (but not url parameters).
-    static string UnescapeId(string id) => id.Replace("%2F", "/");
+    static string UnescapeId(string id) => id.Replace("%2F", "/", StringComparison.OrdinalIgnoreCase);
 
     // PATCH api/values/$
     [HttpPatch("$")]

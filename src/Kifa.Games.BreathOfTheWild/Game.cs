@@ -6,6 +6,7 @@ namespace Kifa.Games.BreathOfTheWild;
 
 public class Game : DataModel, WithModelId<Game> {
     public static string ModelId => "games/botw";
+    public static bool HasHierarchicalIds => true;
 
     public static KifaServiceClient<Game> Client { get; set; } = new KifaServiceRestClient<Game>();
 

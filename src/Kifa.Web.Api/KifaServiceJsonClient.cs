@@ -68,7 +68,7 @@ public partial class KifaServiceJsonClient<TDataModel> : BaseKifaServiceClient<T
     static ConcurrentDictionary<string, Link<TDataModel>> Locks = new();
 
     protected static Link<TDataModel> GetLock(string id)
-        => Locks.GetOrAdd(id.TryParseTranslationId(out var baseId, out _) ? baseId : id,
+        => Locks.GetOrAdd(GetPathKey(id.TryParseTranslationId(out var baseId, out _) ? baseId : id),
             key => key);
 
     protected static LockScope AcquireLock(string id, [CallerMemberName] string caller = "") {
@@ -125,9 +125,22 @@ public partial class KifaServiceJsonClient<TDataModel> : BaseKifaServiceClient<T
         bool recursive = true, KifaDataOptions? options = null) {
         // No data is gonna change. With no locking, the worst case is data not consistent.
         var prefix = $"{DataFolder}/{ModelId}";
+        if (!TDataModel.HasHierarchicalIds && !string.IsNullOrEmpty(folder)) {
+            var singlePath = GetPath(folder);
+            if (File.Exists(singlePath)) {
+                Logger.Trace($"{singlePath} is actually a file. Return one element instead.");
+                var data = Get(folder, options);
+                return data == null
+                    ? new SortedDictionary<string, TDataModel>(StringComparer.Ordinal)
+                    : new SortedDictionary<string, TDataModel>(StringComparer.Ordinal) {
+                        { data.Id, data }
+                    };
+            }
+        }
+
         var subFolder = $"{prefix}/{folder.Trim('/')}";
         var virtualItemPrefix = $"{prefix}{DataModel.VirtualLinkPrefix}";
-        if (File.Exists(subFolder + ".json")) {
+        if (TDataModel.HasHierarchicalIds && File.Exists(subFolder + ".json")) {
             Logger.Trace($"{subFolder} is actually a file. Return one element instead.");
             var data = Get(subFolder[prefix.Length..], options);
             return new SortedDictionary<string, TDataModel>(StringComparer.Ordinal) {
@@ -154,9 +167,8 @@ public partial class KifaServiceJsonClient<TDataModel> : BaseKifaServiceClient<T
                 recursive ? SearchOption.AllDirectories : SearchOption.TopDirectoryOnly)
             .Where(p => !IsTranslationFile(p.Name))
             .Where(p => folder != "" || !p.FullName.StartsWith(virtualItemPrefix)).AsParallel()
-            .Select(i => Read(i.FullName[prefix.Length..^5], checkId: false,
-                language: options?.Translated, fields: options?.Fields,
-                jsonSettings: jsonSettings)).ExceptNull()
+            .Select(i => ReadFromFile(i.FullName, language: options?.Translated,
+                fields: options?.Fields, jsonSettings: jsonSettings)).ExceptNull()
             .Where(i => folder != "" || !i.Id.StartsWith(DataModel.VirtualLinkPrefix))
             .Where(i => i.Metadata?.Status != DataStatus.NotFound)
             .ToDictionary(i => i.Id, i => i);
@@ -966,7 +978,9 @@ public partial class KifaServiceJsonClient<TDataModel> : BaseKifaServiceClient<T
                 recovered = true;
             }
 
-            if (checkId ? data.Id != id : data.Id?.Trim('/') != id.Trim('/')) {
+            if (checkId || !TDataModel.HasHierarchicalIds
+                    ? data.Id != id
+                    : data.Id?.Trim('/') != id.Trim('/')) {
                 throw new DataCorruptedException(
                     $"Data ID {data.Id} does not match requested ID {id}.");
             }
@@ -1069,9 +1083,23 @@ public partial class KifaServiceJsonClient<TDataModel> : BaseKifaServiceClient<T
 
     const int MaxPathSegmentByteLength = 255;
 
+    static string GetPathKey(string id) {
+        if (TDataModel.HasHierarchicalIds) {
+            return id.Trim('/');
+        }
+
+        // Preserve leading "/$/" for the internal virtual-links directory while flattening '/'
+        // in the remainder of the ID so List() continues skipping virtual link files by path.
+        if (id.StartsWith(DataModel.VirtualLinkPrefix, StringComparison.Ordinal)) {
+            return $"$/{id[DataModel.VirtualLinkPrefix.Length..].Replace('/', '_')}";
+        }
+
+        return id.Replace('/', '_');
+    }
+
     string GetPath(string id, string suffix = "json") {
-        var trimmedId = id.Trim('/');
-        var segments = trimmedId.Split('/');
+        var relativePath = GetPathKey(id);
+        var segments = relativePath.Split('/');
         for (var i = 0; i < segments.Length; i++) {
             var segment = i == segments.Length - 1 ? $"{segments[i]}.{suffix}" : segments[i];
             var byteCount = Encoding.UTF8.GetByteCount(segment);
@@ -1082,10 +1110,88 @@ public partial class KifaServiceJsonClient<TDataModel> : BaseKifaServiceClient<T
             }
         }
 
-        return $"{DataFolder}/{ModelId}/{trimmedId}.{suffix}";
+        return $"{DataFolder}/{ModelId}/{relativePath}.{suffix}";
+    }
+
+    void AssertNoPathCollision(string id) {
+        if (TDataModel.HasHierarchicalIds) {
+            return;
+        }
+
+        var jsonPath = GetPath(id);
+        if (!File.Exists(jsonPath)) {
+            return;
+        }
+
+        var existingId = ReadStoredId(jsonPath);
+        if (existingId != null && existingId != id) {
+            throw new DataCorruptedException(
+                $"Filename collision at {jsonPath}: existing ID '{existingId}' conflicts with '{id}'.");
+        }
+    }
+
+    static string? ReadStoredId(string path) {
+        try {
+            using var stream = File.OpenText(path);
+            using var reader = new JsonTextReader(stream);
+            if (!reader.Read() || reader.TokenType != JsonToken.StartObject) {
+                return null;
+            }
+
+            while (reader.Read()) {
+                if (reader.TokenType == JsonToken.PropertyName && reader.Depth == 1) {
+                    var propName = (string?) reader.Value;
+                    if (!reader.Read()) {
+                        return null;
+                    }
+
+                    if (string.Equals(propName, "id", StringComparison.OrdinalIgnoreCase)) {
+                        return reader.TokenType == JsonToken.String ? (string?) reader.Value : null;
+                    }
+
+                    if (reader.TokenType is JsonToken.StartObject or JsonToken.StartArray) {
+                        reader.Skip();
+                    }
+                }
+            }
+        } catch (JsonReaderException) {
+            return null;
+        }
+
+        return null;
+    }
+
+    TDataModel? ReadFromFile(string filePath, Language? language = null,
+        IReadOnlyCollection<string>? fields = null, JsonSerializerSettings? jsonSettings = null) {
+        var rawData = File.ReadAllText(filePath);
+        Logger.Trace($"Read file {filePath}");
+        Logger.Notice(() => rawData);
+        try {
+            var data = (jsonSettings != null
+                ? JsonConvert.DeserializeObject<TDataModel>(rawData, jsonSettings)
+                : rawData.FromJson<TDataModel>()).Checked();
+
+            if (string.IsNullOrEmpty(data.Id) ||
+                !string.Equals(Path.GetFullPath(GetPath(data.Id)), Path.GetFullPath(filePath),
+                    StringComparison.Ordinal)) {
+                throw new DataCorruptedException(
+                    $"Data ID {data.Id} in {filePath} does not match expected path {(data.Id != null ? GetPath(data.Id) : "<null>")}.");
+            }
+
+            if (data.Metadata?.Linking?.Target == null) {
+                LoadExternalProperties(data, fields);
+                data = WithTranslation(data, language);
+            }
+
+            return data;
+        } catch (JsonReaderException ex) {
+            Logger.Error(ex, $"Failed to read file {filePath}");
+            throw;
+        }
     }
 
     void WriteRaw(string content, string id, string suffix = "json") {
+        AssertNoPathCollision(id);
         var path = GetPath(id, suffix);
         MakeParent(path);
         File.WriteAllText(path, content);
@@ -1164,7 +1270,9 @@ public partial class KifaServiceJsonClient<TDataModel> : BaseKifaServiceClient<T
             }
 
             var data = rawData.FromJson<TDataModel>().Checked();
-            if (data.Id?.Trim('/') != translationId.Trim('/')) {
+            if (!TDataModel.HasHierarchicalIds
+                    ? data.Id != translationId
+                    : data.Id?.Trim('/') != translationId.Trim('/')) {
                 throw new DataCorruptedException(
                     $"Translation data ID {data.Id} does not match requested ID {translationId}.");
             }
@@ -1236,6 +1344,7 @@ public partial class KifaServiceJsonClient<TDataModel> : BaseKifaServiceClient<T
     }
 
     void RemoveRaw(string id, string suffix = "json") {
+        AssertNoPathCollision(id);
         var path = GetPath(id, suffix);
         try {
             if (File.Exists(path)) {

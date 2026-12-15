@@ -18,6 +18,7 @@ public class FileInformation : DataModel, WithModelId<FileInformation> {
     static readonly Logger Logger = LogManager.GetCurrentClassLogger();
 
     public static string ModelId => "files";
+    public static bool HasHierarchicalIds => true;
 
     public override TimeSpan? RefreshInterval => RefreshIntervals.None;
 

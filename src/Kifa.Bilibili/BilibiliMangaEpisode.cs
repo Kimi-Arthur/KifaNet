@@ -11,6 +11,7 @@ namespace Kifa.Bilibili;
 
 public class BilibiliMangaEpisode : DataModel, WithModelId<BilibiliMangaEpisode> {
     public static string ModelId => "bilibili/manga_episodes";
+    public static bool HasHierarchicalIds => true;
 
     public static KifaServiceClient<BilibiliMangaEpisode> Client { get; set; } =
         new KifaServiceRestClient<BilibiliMangaEpisode>();

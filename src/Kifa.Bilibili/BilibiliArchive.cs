@@ -8,6 +8,7 @@ namespace Kifa.Bilibili;
 
 public class BilibiliArchive : DataModel, WithModelId<BilibiliArchive> {
     public static string ModelId => "bilibili/archives";
+    public static bool HasHierarchicalIds => true;
 
     public static KifaServiceClient<BilibiliArchive> Client { get; set; } =
         new KifaServiceRestClient<BilibiliArchive>();

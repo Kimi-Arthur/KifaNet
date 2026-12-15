@@ -9,6 +9,7 @@ namespace Kifa.Web.Api.Apps;
 [SkipController]
 public class AppData : DataModel, WithModelId<AppData> {
     public static string ModelId => "apps";
+    public static bool HasHierarchicalIds => true;
 
     public override TimeSpan? RefreshInterval => RefreshIntervals.None;
 
