@@ -11,14 +11,14 @@ public static class ConsoleProgressManager {
 
     public static bool IsEnabled => !Console.IsErrorRedirected && Environment.UserInteractive;
 
-    public static void Update(int current, int total, string? message = null) {
+    public static void Update(int current, int total, string? message = null, bool force = false) {
         if (total <= 0) {
             return;
         }
 
         var percent = current * 100 / total;
         Update($"{current}/{total} ({percent}%){string.FormatOrEmpty($" {message}")}",
-            force: current >= total);
+            force: force || current >= total);
     }
 
     public static void Update(string status, bool force = false) {

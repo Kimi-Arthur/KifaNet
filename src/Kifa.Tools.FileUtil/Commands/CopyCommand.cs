@@ -88,6 +88,7 @@ public class CopyCommand : KifaCommand {
             return LogSummary();
         }
 
+        SetTotalItems(selected.Value.Count);
         foreach (var (sourceFile, destinationFile) in selected.Value) {
             ExecuteItem(sourceFile.ToString(), () => LinkLocalFile(sourceFile, destinationFile));
         }
@@ -146,6 +147,7 @@ public class CopyCommand : KifaCommand {
             return LogSummary();
         }
 
+        SetTotalItems(selected.Value.Count);
         foreach (var (sourceId, destinationId) in selected.Value) {
             ExecuteItem(sourceId, () => LinkFileEntry(sourceId, destinationId));
         }

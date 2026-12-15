@@ -35,7 +35,9 @@ public class PromoteCommand : KifaCommand {
             return LogSummary();
         }
 
-        foreach (var file in selected.Value.Checked()) {
+        var filesToPromote = selected.Value.Checked();
+        SetTotalItems(filesToPromote.Count);
+        foreach (var file in filesToPromote) {
             ExecuteItem(file.ToString(), () => PromoteFile(file));
             file.Dispose();
         }

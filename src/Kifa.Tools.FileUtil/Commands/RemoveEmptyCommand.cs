@@ -16,7 +16,9 @@ public class RemoveEmptyCommand : KifaCommand {
     public IEnumerable<string> FileNames { get; set; }
 
     public override int Execute(KifaTask? task = null) {
-        foreach (var fileName in FileNames) {
+        var fileNames = FileNames.ToList();
+        SetTotalItems(fileNames.Count);
+        foreach (var fileName in fileNames) {
             ExecuteItem(fileName, () => CleanFolder(fileName));
         }
 

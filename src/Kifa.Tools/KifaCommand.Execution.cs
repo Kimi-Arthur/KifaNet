@@ -21,6 +21,78 @@ public abstract partial class KifaCommand {
         }
     }
 
+    readonly object progressLock = new();
+    int totalItems;
+    int completedItems;
+    string? progressLabel;
+    bool forceNextProgress;
+
+    protected void SetTotalItems(int total, string? label = null) {
+        lock (progressLock) {
+            totalItems = total;
+            completedItems = 0;
+            progressLabel = label ?? CommandVerb;
+            if (totalItems <= 0) {
+                ClearProgress();
+            }
+        }
+    }
+
+    protected void ClearProgress() {
+        lock (progressLock) {
+            totalItems = 0;
+            completedItems = 0;
+            progressLabel = null;
+            ConsoleProgressManager.Clear();
+        }
+    }
+
+    protected virtual void UpdateProgress(int completed, int total, string? message = null,
+        bool force = false)
+        => ConsoleProgressManager.Update(completed, total, message, force);
+
+    protected virtual void UpdateProgress(string status, bool force = false)
+        => ConsoleProgressManager.Update(status, force);
+
+    void ReportItemStart(string item, bool force) {
+        lock (progressLock) {
+            if (totalItems <= 0) {
+                return;
+            }
+
+            var shouldForce = force || forceNextProgress;
+            forceNextProgress = false;
+            var message = progressLabel == null ? item : $"{progressLabel} {item}";
+            UpdateProgress(completedItems, totalItems, message, shouldForce);
+        }
+    }
+
+    void ReportItemComplete() {
+        lock (progressLock) {
+            if (totalItems <= 0) {
+                return;
+            }
+
+            completedItems++;
+            if (completedItems >= totalItems) {
+                UpdateProgress(completedItems, totalItems, progressLabel, force: true);
+            }
+        }
+    }
+
+    void ReportPausedProgress() {
+        lock (progressLock) {
+            if (totalItems <= 0) {
+                return;
+            }
+
+            var percent = completedItems * 100 / totalItems;
+            UpdateProgress(
+                $"[PAUSED] {completedItems}/{totalItems} ({percent}%){string.FormatOrEmpty($" {progressLabel}")}",
+                force: true);
+        }
+    }
+
     protected void ExecuteItem(string item, Action action, bool throwIfError = false,
         bool silent = false) {
         WaitIfPaused(item);
@@ -37,6 +109,7 @@ public abstract partial class KifaCommand {
 
         CurrentItem = item;
         try {
+            ReportItemStart(item, force: !silent || completedItems == 0);
             if (silent) {
                 var result = KifaActionResult.FromAction(action);
                 lock (Results) {
@@ -59,6 +132,7 @@ public abstract partial class KifaCommand {
                 Console.WriteLine();
             }
         } finally {
+            ReportItemComplete();
             CurrentItem = null;
             KifaShutdown.RunTaskCleanups();
         }
@@ -80,6 +154,7 @@ public abstract partial class KifaCommand {
 
         CurrentItem = item;
         try {
+            ReportItemStart(item, force: !silent || completedItems == 0);
             if (silent) {
                 var result = KifaActionResult.FromAction(action);
                 lock (Results) {
@@ -102,6 +177,7 @@ public abstract partial class KifaCommand {
                 Console.WriteLine();
             }
         } finally {
+            ReportItemComplete();
             CurrentItem = null;
             KifaShutdown.RunTaskCleanups();
         }

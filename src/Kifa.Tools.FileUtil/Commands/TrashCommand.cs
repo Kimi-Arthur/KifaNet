@@ -117,6 +117,7 @@ public class TrashCommand : KifaCommand {
 
             trashPath = confirmedTrashPath.TrimEnd('/');
 
+            SetTotalItems(selectedFileIds.Count);
             selectedFileIds.ForEach(fileId => ExecuteItem(fileId, () => Trash(fileId, trashPath)));
             return LogSummary();
         }

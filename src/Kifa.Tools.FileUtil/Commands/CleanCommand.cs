@@ -43,6 +43,7 @@ public class CleanCommand : KifaCommand {
             return;
         }
 
+        SetTotalItems(selected.Value.Count);
         foreach (var file in selected.Value) {
             ExecuteItem(file.ToString(), () => file.Unregister());
         }

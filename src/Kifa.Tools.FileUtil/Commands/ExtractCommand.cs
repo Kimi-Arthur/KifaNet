@@ -59,6 +59,7 @@ public class ExtractCommand : KifaCommand {
             return LogSummary();
         }
 
+        SetTotalItems(selected.Value.Count);
         foreach (var file in selected.Value) {
             ExecuteItem(file.ToString(), () => ExtractFile(file));
             file.Dispose();

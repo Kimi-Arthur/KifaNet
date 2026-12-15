@@ -19,7 +19,9 @@ public class MigrateCommand : KifaCommand {
     public bool QuietMode { get; set; } = false;
 
     public override int Execute(KifaTask? task = null) {
-        foreach (var (file, info) in FileInformation.Client.List()) {
+        var entries = FileInformation.Client.List();
+        SetTotalItems(entries.Count);
+        foreach (var (file, info) in entries) {
             ExecuteItem(file, () => ProcessOneFile(info));
         }
 

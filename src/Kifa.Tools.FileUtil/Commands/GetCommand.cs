@@ -54,6 +54,7 @@ public class GetCommand : KifaCommand {
             return LogSummary();
         }
 
+        SetTotalItems(selected.Value.Count);
         foreach (var file in selected.Value) {
             ExecuteItem(file.ToString(), () => GetFile(file));
         }

@@ -50,6 +50,7 @@ public class AddCommand : KifaCommand {
             return LogSummary();
         }
 
+        SetTotalItems(selected.Value.Count);
         foreach (var file in selected.Value) {
             file.MirrorHost = MirrorHost;
             ExecuteItem(file.ToString(), () => AddFile(file));

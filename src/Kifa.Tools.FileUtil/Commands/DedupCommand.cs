@@ -54,7 +54,9 @@ class DedupCommand : KifaCommand {
             return LogSummary();
         }
 
-        foreach (var tuple in confirmedDeletion.Value.Checked()) {
+        var items = confirmedDeletion.Value.Checked();
+        SetTotalItems(items.Count);
+        foreach (var tuple in items) {
             ExecuteItem(tuple.toDelete.Id.Checked(),
                 () => KifaFile.RemoveLogical(tuple.toDelete.Id, force: true));
         }

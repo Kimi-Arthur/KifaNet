@@ -118,6 +118,11 @@ public abstract partial class KifaCommand {
 
     public bool IsPaused => isPaused;
 
+    string? commandVerb;
+
+    protected string? CommandVerb
+        => commandVerb ??= GetType().GetCustomAttribute<VerbAttribute>()?.Name;
+
     volatile string? currentItem;
 
     public string? CurrentItem {
@@ -142,6 +147,7 @@ public abstract partial class KifaCommand {
         var readKeyFunc = ReadKeyFunc ?? (() => Console.ReadKey(intercept: true));
 
         isPaused = true;
+        ReportPausedProgress();
         try {
             while (PauseRequested && !StopRequested) {
                 try {
@@ -161,6 +167,7 @@ public abstract partial class KifaCommand {
             }
         } finally {
             isPaused = false;
+            forceNextProgress = true;
         }
     }
 

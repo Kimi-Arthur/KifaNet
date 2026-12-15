@@ -32,6 +32,7 @@ class TouchCommand : KifaCommand {
                 new Func<List<KifaFile>, string>(choices
                     => $"files{(ShowSize ? $" ({choices.Sum(c => c.FileInfo?.Size ?? 0).ToSizeString()})" : "")} to touch"));
             if (selected.Status == KifaActionStatus.OK) {
+                SetTotalItems(selected.Value.Count);
                 foreach (var file in selected.Value) {
                     ExecuteItem(file.ToString(), () => TouchFile(file));
                 }

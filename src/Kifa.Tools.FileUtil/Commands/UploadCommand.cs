@@ -69,7 +69,9 @@ public class UploadCommand : KifaCommand {
             return LogSummary();
         }
 
-        foreach (var file in selected.Value.Checked()) {
+        var filesToUpload = selected.Value.Checked();
+        SetTotalItems(filesToUpload.Count);
+        foreach (var file in filesToUpload) {
             // Re-instantiate KifaFile so the latest FileInfo is fetched from server, avoiding
             // duplicate uploads if earlier items in the batch updated or linked file information.
             ExecuteItem(file.ToString(),
@@ -79,6 +81,9 @@ public class UploadCommand : KifaCommand {
         }
 
         var pendingResults = PopPendingResults();
+        if (pendingResults.Count > 0) {
+            SetTotalItems(pendingResults.Count, SkipPotentiallyUploadFiles ? "skip" : "verify");
+        }
         if (SkipPotentiallyUploadFiles) {
             foreach (var (file, result) in pendingResults) {
                 ExecuteItem(file, () => {

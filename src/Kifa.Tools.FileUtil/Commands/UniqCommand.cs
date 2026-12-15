@@ -190,7 +190,9 @@ public class UniqCommand : KifaFileCommand {
 
         infos = selected.Value;
 
-        foreach (var sameFiles in infos.GroupBy(f => f.Sha256)) {
+        var groups = infos.GroupBy(f => f.Sha256).ToList();
+        SetTotalItems(groups.Count);
+        foreach (var sameFiles in groups) {
             var fileList = sameFiles.ToList();
             var sha = fileList[0].Sha256.Checked();
             ExecuteItem(fileList.Count == 1 ? fileList[0].Id.Checked() : $"info entries for group {sha}",

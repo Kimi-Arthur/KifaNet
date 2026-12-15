@@ -92,6 +92,7 @@ class RemoveCommand : KifaFileCommand {
                 return LogSummary();
             }
 
+            SetTotalItems(selected.Value.Count);
             selected.Value.ForEach(f => ExecuteItem(f.Id.Checked(),
                 () => KifaFile.RemoveLogical(f.Id, RemoveLinkOnly, Force,
                     (prompt, suggested) => Confirm(prompt, suggested))));
@@ -107,6 +108,7 @@ class RemoveCommand : KifaFileCommand {
                     => $"local files{(ShowSize ? $" ({choices.Sum(c => c.Length).ToSizeString()})" : "")} to delete{removalText}"));
 
             if (selected.Status == KifaActionStatus.OK) {
+                SetTotalItems(selected.Value.Count);
                 selected.Value.ForEach(f => ExecuteItem(f.ToString(),
                     () => f.RemoveInstance(RemoveLinkOnly, Force,
                         (prompt, suggested) => Confirm(prompt, suggested))));
@@ -127,6 +129,7 @@ class RemoveCommand : KifaFileCommand {
                 return 2;
             }
 
+            SetTotalItems(phantomFiles.Count, "rm phantom");
             phantomFiles.ForEach(f => ExecuteItem(f.ToString(),
                 () => f.RemoveInstance(RemoveLinkOnly, Force,
                     (prompt, suggested) => Confirm(prompt, suggested))));

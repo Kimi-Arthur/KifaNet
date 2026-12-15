@@ -65,10 +65,12 @@ public abstract class KifaFileCommand : KifaCommand {
                 => $"files{(showSize ? $" ({choices.Sum(c => c.FileInfo?.Size ?? 0).ToSizeString()})" : "")} to register before {actionVerb}"));
 
         if (toRegister.Status == KifaActionStatus.OK) {
+            SetTotalItems(toRegister.Value.Count, "register");
             foreach (var f in toRegister.Value) {
                 ExecuteItem($"register {f}",
                     () => f.Add(confirmPrompt: (prompt, suggested) => Confirm(prompt, suggested)));
             }
+            ClearProgress();
         } else {
             ExecuteItem("files to register", () => toRegister);
         }

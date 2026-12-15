@@ -37,7 +37,9 @@ public class RetrieveCommand : KifaCommand {
             return LogSummary();
         }
 
-        foreach (var file in selected.Value.Checked()) {
+        var filesToRetrieve = selected.Value.Checked();
+        SetTotalItems(filesToRetrieve.Count);
+        foreach (var file in filesToRetrieve) {
             ExecuteItem(file.ToString(), () => RetrieveFile(file));
             file.Dispose();
         }

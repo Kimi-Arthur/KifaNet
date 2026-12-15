@@ -102,6 +102,7 @@ class ImportCommand : KifaFileCommand {
                 break;
             }
             case "Soccer":
+                SetTotalItems(files.Count);
                 foreach (var file in files) {
                     ExecuteItem(file, () => ImportSoccerFile(file));
                 }
@@ -139,6 +140,7 @@ class ImportCommand : KifaFileCommand {
                 }
 
                 var counter = 1;
+                SetTotalItems(files.Count);
                 foreach (var file in files) {
                     var currentCounter = counter;
                     ExecuteItem(file,
@@ -166,6 +168,7 @@ class ImportCommand : KifaFileCommand {
             }
         }
 
+        SetTotalItems(fileMatches.Count(m => !m.Matched));
         foreach (var (file, matched) in fileMatches) {
             if (matched) {
                 continue;
