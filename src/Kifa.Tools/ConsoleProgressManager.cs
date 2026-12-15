@@ -33,15 +33,12 @@ public static class ConsoleProgressManager {
             }
 
             if (!titleSaved) {
-                Console.Error.Write("\x1b[22;2t");
+                Console.Error.Write(Ansi.PushTitle);
                 titleSaved = true;
             }
 
             lastUpdateTick = now;
-            // Strip control characters so they cannot break the OSC 2 sequence.
-            var sanitized = status.Replace("\x1b", "").Replace("\x07", "").Replace("\n", " ")
-                .Replace("\r", "");
-            Console.Error.Write($"\x1b]2;{sanitized}\x07");
+            Console.Error.Write(Ansi.SetTitle(status));
         }
     }
 
@@ -55,7 +52,7 @@ public static class ConsoleProgressManager {
                 return;
             }
 
-            Console.Error.Write("\x1b[23;2t");
+            Console.Error.Write(Ansi.PopTitle);
             titleSaved = false;
         }
     }

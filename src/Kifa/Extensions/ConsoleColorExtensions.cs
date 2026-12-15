@@ -10,48 +10,37 @@ public static class ConsoleColorExtensions {
         ForceEnabled ?? (!Console.IsOutputRedirected &&
                         Environment.GetEnvironmentVariable("NO_COLOR") == null);
 
-    const string ResetCode = "\e[0m";
+    [return: NotNullIfNotNull(nameof(text))]
+    public static string? Colored(this string? text, AnsiColor color)
+        => Enabled ? Ansi.Colored(text, color) : text;
+
+    const AnsiColor TraceColor = AnsiColor.White;
 
     [return: NotNullIfNotNull(nameof(text))]
-    static string? Color(this string? text, int code) {
-        if (text == null || text.Length == 0 || !Enabled) {
-            return text;
-        }
+    public static string? Trace(this string? text) => text.Colored(TraceColor);
 
-        var colorCode = $"\e[{code}m";
-        var content = text.Contains(ResetCode)
-            ? text.Replace(ResetCode, $"{ResetCode}{colorCode}")
-            : text;
-        return $"{colorCode}{content}{ResetCode}";
-    }
-
-    const int TraceCode = 37; // Gray
+    const AnsiColor DebugColor = AnsiColor.BrightWhite;
 
     [return: NotNullIfNotNull(nameof(text))]
-    public static string? Trace(this string? text) => text.Color(TraceCode);
+    public static string? Debug(this string? text) => text.Colored(DebugColor);
 
-    const int DebugCode = 97; // White
-
-    [return: NotNullIfNotNull(nameof(text))]
-    public static string? Debug(this string? text) => text.Color(DebugCode);
-
-    const int InfoCode = 32; // Green
+    const AnsiColor InfoColor = AnsiColor.Green;
 
     [return: NotNullIfNotNull(nameof(text))]
-    public static string? Info(this string? text) => text.Color(InfoCode);
+    public static string? Info(this string? text) => text.Colored(InfoColor);
 
-    const int WarnCode = 33; // Yellow
-
-    [return: NotNullIfNotNull(nameof(text))]
-    public static string? Warn(this string? text) => text.Color(WarnCode);
-
-    const int ErrorCode = 35; // Magenta
+    const AnsiColor WarnColor = AnsiColor.Yellow;
 
     [return: NotNullIfNotNull(nameof(text))]
-    public static string? Error(this string? text) => text.Color(ErrorCode);
+    public static string? Warn(this string? text) => text.Colored(WarnColor);
 
-    const int FatalCode = 31; // Red
+    const AnsiColor ErrorColor = AnsiColor.Magenta;
 
     [return: NotNullIfNotNull(nameof(text))]
-    public static string? Fatal(this string? text) => text.Color(FatalCode);
+    public static string? Error(this string? text) => text.Colored(ErrorColor);
+
+    const AnsiColor FatalColor = AnsiColor.Red;
+
+    [return: NotNullIfNotNull(nameof(text))]
+    public static string? Fatal(this string? text) => text.Colored(FatalColor);
 }

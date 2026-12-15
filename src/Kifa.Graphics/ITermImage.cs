@@ -19,7 +19,7 @@ public class ITermImage {
             option += $"height={displayImageHeight};";
         }
 
-        return $"\u001B]1337;File=;{option};inline=1:{encodedImage.Split(",")[^1]}\u0007";
+        return Ansi.Osc(1337, $"File=;{option};inline=1:{encodedImage.Split(",")[^1]}");
     }
 
     public static string GetITermImageFromRawBytes(byte[] data, string? displayImageWidth = null,
