@@ -17,6 +17,7 @@ public class AssStyle : AssLine {
 
     public const string DefaultFontName = "Arial";
     public const string PrimaryCjkFontName = "PingFang SC";
+    public const string JapaneseFontName = "Hiragino Sans";
     public const string SecondaryLatinFontName = "Helvetica Neue";
     public const int DefaultSemiAlpha = 224;
     public const int SubtitleBackAlpha = 155; // 255 - 155 = 100 (0x64 => &H64000000)

@@ -68,4 +68,35 @@ public class GenerateCommandTests {
         Assert.Equal(1, outStyles.Count(s => s.Name == "Default"));
         Assert.Equal(288, outStyles.First(s => s.Name == "Default").MarginL);
     }
+
+    [Fact]
+    public void BuildGeneratedDocument_MergesDualZhAndJaSrtWithHiraginoSansSecondary() {
+        var zhDoc = SrtDocument.Parse(
+            "1\n00:00:05,000 --> 00:00:07,000\n今晚见。\n\n" +
+            "2\n00:00:07,200 --> 00:00:08,800\n老师！");
+        var jaDoc = SrtDocument.Parse(
+            "1\n00:00:05,020 --> 00:00:06,950\nまた今夜\n\n" +
+            "2\n00:00:07,220 --> 00:00:08,750\n先生！");
+
+        var subList =
+            new List<(string Id, List<AssDialogue> Dialogs, List<AssStyle> Styles, List<SrtLine>?
+                SrtLines)> {
+                ("subcat.ja", jaDoc.ToAss("ja"), [], jaDoc.Lines),
+                ("subcat.zh", zhDoc.ToAss("zh"), [], zhDoc.Lines)
+            };
+
+        var (doc, filenameTag) =
+            GenerateCommand.BuildGeneratedDocument("Test.Jav.2026", subList, [], []);
+
+        Assert.Equal("subcat.zh", filenameTag);
+        var events = doc.Sections.OfType<AssEventsSection>().Single().Events.OfType<AssDialogue>()
+            .ToList();
+        Assert.Equal(2, events.Count);
+        Assert.Equal(
+            @"今晚见\N{\fnHiragino Sans\fs44\c&HDCDCDC&\3c&H181818&\bord2.2\shad1.1}また今夜",
+            events[0].Text.ToString());
+        Assert.Equal(
+            @"老师！\N{\fnHiragino Sans\fs44\c&HDCDCDC&\3c&H181818&\bord2.2\shad1.1}先生！",
+            events[1].Text.ToString());
+    }
 }

@@ -183,8 +183,10 @@ public class GenerateCommand : KifaCommand {
                 var secIdx = 1 - priIdx;
                 var priTrack = selected[priIdx];
                 var secTrack = selected[secIdx];
+                var priLang = ExtractLangCode(priTrack.Id);
+                var secLang = ExtractLangCode(secTrack.Id);
                 var merged = SrtAssFormatter.MergeDualSrtTracks(priTrack.SrtLines.Checked(),
-                    secTrack.SrtLines.Checked());
+                    secTrack.SrtLines.Checked(), primaryLang: priLang, secondaryLang: secLang);
                 return (merged, [], [priTrack.Id]);
             }
         }
@@ -206,11 +208,19 @@ public class GenerateCommand : KifaCommand {
     static string ExtractLangCode(string id) => id.Split('.').Last().ToLowerInvariant();
 
     static bool IsPreferredPrimaryLang(string langA, string langB) {
-        if (langA.StartsWith("zh")) {
+        if (SrtAssFormatter.IsChineseLangCode(langA)) {
             return true;
         }
 
-        if (langB.StartsWith("zh")) {
+        if (SrtAssFormatter.IsChineseLangCode(langB)) {
+            return false;
+        }
+
+        if (SrtAssFormatter.IsJapaneseLangCode(langA)) {
+            return true;
+        }
+
+        if (SrtAssFormatter.IsJapaneseLangCode(langB)) {
             return false;
         }
 
@@ -324,9 +334,9 @@ public class GenerateCommand : KifaCommand {
         => rawFile.GetSubtitleFiles("*.srt").Select(file => {
             using var sr = new StreamReader(file.OpenRead());
             var srtDoc = SrtDocument.Parse(sr.ReadToEnd());
-            return (file.BaseName[(rawFile.BaseName.Length + 1)..],
-                srtDoc.Lines.Select(x => x.ToAss()).ToList(),
-                new List<AssStyle>(), (List<SrtLine>?) srtDoc.Lines);
+            var id = file.BaseName[(rawFile.BaseName.Length + 1)..];
+            return (id, srtDoc.ToAss(ExtractLangCode(id)), new List<AssStyle>(),
+                (List<SrtLine>?) srtDoc.Lines);
         }).ToList();
 
     static List<(string Id, List<AssDialogue> Dialogs, List<AssStyle> Styles, List<SrtLine>? SrtLines)>

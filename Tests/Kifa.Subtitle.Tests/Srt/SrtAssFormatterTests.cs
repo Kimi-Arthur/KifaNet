@@ -90,4 +90,32 @@ public class SrtAssFormatterTests {
         Assert.Contains("WrapStyle: 2\n", serialized);
         Assert.Contains("ScaledBorderAndShadow: yes\n", serialized);
     }
+
+    [Fact]
+    public void CombinedZhJaSrtUsesHiraginoSansAndSplitsPureKanjiCuesViaDocumentOrder() {
+        var doc = SrtDocument.Parse(
+            "1\n00:00:01,000 --> 00:00:03,000\n今晚见。\nまた<i>今夜</i>\n\n" +
+            "2\n00:00:03,200 --> 00:00:05,000\n真好吃。\nすごく美味しい\n\n" +
+            "3\n00:00:05,200 --> 00:00:06,800\n老师！\n先生！");
+
+        var cues = doc.ToAss("zh");
+        Assert.Equal(3, cues.Count);
+        Assert.Equal(
+            @"今晚见\N{\fnHiragino Sans\fs44\c&HDCDCDC&\3c&H181818&\bord2.2\shad1.1}また{\i1}今夜{\i0}",
+            cues[0].Text.ToString());
+        Assert.Equal(
+            @"老师！\N{\fnHiragino Sans\fs44\c&HDCDCDC&\3c&H181818&\bord2.2\shad1.1}先生！",
+            cues[2].Text.ToString());
+    }
+
+    [Fact]
+    public void MonolingualJapaneseSrtUsesHiraginoSansEvenOnPureKanjiCues() {
+        var doc = SrtDocument.Parse(
+            "1\n00:00:01,000 --> 00:00:02,500\nおはようございます\n\n" +
+            "2\n00:00:03,000 --> 00:00:04,500\n先生！");
+
+        var cues = doc.ToAss("ja");
+        Assert.Equal(@"{\fnHiragino Sans}おはようございます", cues[0].Text.ToString());
+        Assert.Equal(@"{\fnHiragino Sans}先生！", cues[1].Text.ToString());
+    }
 }

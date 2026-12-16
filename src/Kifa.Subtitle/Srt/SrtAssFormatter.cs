@@ -8,6 +8,12 @@ using Kifa.Subtitle.Ass;
 
 namespace Kifa.Subtitle.Srt;
 
+public enum ZhJaLineOrder {
+    None = 0,
+    ZhFirst = 1,
+    JaFirst = 2
+}
+
 public static class SrtAssFormatter {
     static readonly Regex HtmlTagPattern =
         new(@"<(/?)([A-Za-z][A-Za-z0-9]*)\b([^>]*)>", RegexOptions.Compiled);
@@ -32,22 +38,105 @@ public static class SrtAssFormatter {
 
     public static bool HasLatinOrCyrillic(string text) => LatinOrCyrillicPattern.IsMatch(text);
 
+    public static bool IsJapaneseLangCode(string? langCode) {
+        if (string.IsNullOrWhiteSpace(langCode)) {
+            return false;
+        }
+
+        var norm = langCode.Trim().ToLowerInvariant();
+        return norm is "ja" or "jp" or "jpn" or "jap" || norm.StartsWith("ja-") ||
+               norm.StartsWith("ja_");
+    }
+
+    public static bool IsChineseLangCode(string? langCode) {
+        if (string.IsNullOrWhiteSpace(langCode)) {
+            return false;
+        }
+
+        var norm = langCode.Trim().ToLowerInvariant();
+        return norm is "zh" or "chi" or "zho" or "chs" or "cht" or "cn" ||
+               norm.StartsWith("zh-") || norm.StartsWith("zh_");
+    }
+
     public static AssDialogue FormatSrtCueToAss(TimeSpan start, TimeSpan end, string rawContent,
         int playResX = AssScriptInfoSection.PreferredPlayResX,
-        int playResY = AssScriptInfoSection.PreferredPlayResY, int? marginLrOverride = null) {
-        var (primary, secondary, posTag) = ExtractFormattedTiers(rawContent);
+        int playResY = AssScriptInfoSection.PreferredPlayResY, int? marginLrOverride = null,
+        string? langHint = null, ZhJaLineOrder zhJaOrder = ZhJaLineOrder.None) {
+        var (primary, secondary, posTag, secIsJa) =
+            ExtractFormattedTiers(rawContent, langHint, zhJaOrder);
+        var effectiveSecLang = secIsJa ? "ja" : null;
         return CreateStyledDialogue(start, end, primary, secondary, posTag, playResX, playResY,
-            marginLrOverride);
+            marginLrOverride, primaryLang: langHint, secondaryLang: effectiveSecLang);
+    }
+
+    public static List<AssDialogue> FormatSrtDocumentToAss(SrtDocument doc,
+        string? langHint = null, int playResX = AssScriptInfoSection.PreferredPlayResX,
+        int playResY = AssScriptInfoSection.PreferredPlayResY, int? marginLrOverride = null) {
+        var zhJaOrder = InferZhJaLineOrder(doc.Lines);
+        var effectivePrimaryLang = zhJaOrder != ZhJaLineOrder.None ? "zh" : langHint;
+        return doc.Lines.Select(line
+            => FormatSrtCueToAss(line.StartTime, line.EndTime, line.Text.ToString(), playResX,
+                playResY, marginLrOverride, effectivePrimaryLang, zhJaOrder)).ToList();
     }
 
     static readonly Regex LeadingAssAlignPattern =
         new(@"^\s*(\{\\an?[1-9]\d*\})\s*", RegexOptions.Compiled);
 
+    public static ZhJaLineOrder InferZhJaLineOrder(IReadOnlyList<SrtLine> lines) {
+        var zhFirst = 0;
+        var jaFirst = 0;
+        foreach (var cue in lines) {
+            var normalized = (cue.Text.ToString() ?? "").Replace("\r\n", "\n").Replace('\r', '\n')
+                .Trim();
+            if (normalized.Length == 0) {
+                continue;
+            }
+
+            var alignMatch = LeadingAssAlignPattern.Match(normalized);
+            if (alignMatch.Success) {
+                normalized = normalized[alignMatch.Length..].TrimStart();
+            }
+
+            var plains = normalized.Split('\n', StringSplitOptions.RemoveEmptyEntries)
+                .Select(StripTags).Where(l => l.Length > 0).ToList();
+            if (plains.Count < 2) {
+                continue;
+            }
+
+            var firstZh = HasHan(plains[0]) && !HasKana(plains[0]);
+            var firstJa = HasKana(plains[0]);
+            var lastZh = HasHan(plains[^1]) && !HasKana(plains[^1]);
+            var lastJa = HasKana(plains[^1]);
+
+            if (firstZh && lastJa) {
+                zhFirst++;
+            } else if (firstJa && lastZh) {
+                jaFirst++;
+            }
+        }
+
+        if (zhFirst >= 2 && zhFirst >= jaFirst * 2) {
+            return ZhJaLineOrder.ZhFirst;
+        }
+
+        if (jaFirst >= 2 && jaFirst >= zhFirst * 2) {
+            return ZhJaLineOrder.JaFirst;
+        }
+
+        return ZhJaLineOrder.None;
+    }
+
     public static (string Primary, string Secondary, string PosTag) ExtractFormattedTiers(
         string rawContent) {
+        var (pri, sec, pos, _) = ExtractFormattedTiers(rawContent, null, ZhJaLineOrder.None);
+        return (pri, sec, pos);
+    }
+
+    public static (string Primary, string Secondary, string PosTag, bool SecondaryIsJapanese)
+        ExtractFormattedTiers(string rawContent, string? langHint, ZhJaLineOrder zhJaOrder) {
         var normalized = (rawContent ?? "").Replace("\r\n", "\n").Replace('\r', '\n').Trim();
         if (normalized.Length == 0) {
-            return ("", "", "");
+            return ("", "", "", false);
         }
 
         var posTag = "";
@@ -60,26 +149,28 @@ public static class SrtAssFormatter {
         var rawLines = normalized.Split('\n', StringSplitOptions.RemoveEmptyEntries)
             .Select(l => l.Trim()).Where(l => l.Length > 0).ToList();
         if (rawLines.Count == 0) {
-            return ("", "", posTag);
+            return ("", "", posTag, false);
         }
 
         var taggedLines = ConvertSrtLinesTagsToAss(rawLines);
-        var (priLines, secLines) = PartitionBilingualLines(taggedLines);
+        var (priLines, secLines, secIsJa) = PartitionBilingualLines(taggedLines, zhJaOrder);
 
         var priPlainProbe = string.Join(" ", priLines.Select(StripTags));
         var secPlainProbe = string.Join(" ", secLines.Select(StripTags));
-        var priIsChinese = HasHan(priPlainProbe) && !HasKana(priPlainProbe);
-        var secIsChinese = HasHan(secPlainProbe) && !HasKana(secPlainProbe);
+        var priIsChinese = !IsJapaneseLangCode(langHint) && HasHan(priPlainProbe) &&
+                           !HasKana(priPlainProbe);
+        var secIsChinese = !secIsJa && HasHan(secPlainProbe) && !HasKana(secPlainProbe);
 
         var primary = CollapseTierLines(priLines, priIsChinese);
         var secondary = CollapseTierLines(secLines, secIsChinese);
-        return (primary, secondary, posTag);
+        return (primary, secondary, posTag, secIsJa);
     }
 
     public static AssDialogue CreateStyledDialogue(TimeSpan start, TimeSpan end, string primary,
         string secondary, string posTag = "",
         int playResX = AssScriptInfoSection.PreferredPlayResX,
-        int playResY = AssScriptInfoSection.PreferredPlayResY, int? marginLrOverride = null) {
+        int playResY = AssScriptInfoSection.PreferredPlayResY, int? marginLrOverride = null,
+        string? primaryLang = null, string? secondaryLang = null) {
         var scaleY = playResY / 1080.0;
         var zhFs = Math.Max(36, (int) Math.Round(72 * scaleY));
         var secFs = Math.Max(22, (int) Math.Round(44 * scaleY));
@@ -101,23 +192,41 @@ public static class SrtAssFormatter {
 
         var priPlain = StripTags(primary);
         var secPlain = StripTags(secondary);
+        var priIsJa = IsJapaneseLangCode(primaryLang) ||
+                      (!IsChineseLangCode(primaryLang) && HasKana(priPlain));
+        var secIsJa = IsJapaneseLangCode(secondaryLang) || HasKana(secPlain);
+
+        string FormatPrimaryCjk(int effFs) {
+            if (priIsJa) {
+                return effFs < zhFs
+                    ? $"{{\\fn{AssStyle.JapaneseFontName}\\fs{effFs}}}{primary}"
+                    : $"{{\\fn{AssStyle.JapaneseFontName}}}{primary}";
+            }
+
+            return effFs < zhFs ? $"{{\\fs{effFs}}}{primary}" : primary;
+        }
+
+        string ResolveSecondaryFont()
+            => secIsJa
+                ? AssStyle.JapaneseFontName
+                : HasHan(secPlain)
+                    ? AssStyle.PrimaryCjkFontName
+                    : AssStyle.SecondaryLatinFontName;
 
         string assBody;
         if (primary.Length > 0 && secondary.Length > 0) {
             var effZhFs = FitFontSize(priPlain, zhFs, minZhFs, boxW);
             var effSecFs = FitFontSize(secPlain, secFs, minSecFs, boxW);
-            var secFont = HasHan(secPlain) || HasKana(secPlain)
-                ? AssStyle.PrimaryCjkFontName
-                : AssStyle.SecondaryLatinFontName;
-            var priStyled = effZhFs < zhFs ? $"{{\\fs{effZhFs}}}{primary}" : primary;
+            var secFont = ResolveSecondaryFont();
+            var priStyled = FormatPrimaryCjk(effZhFs);
             var secStyleTag =
                 $"{{\\fn{secFont}\\fs{effSecFs}\\1c&HDCDCDC&\\3c&H181818&\\bord{secBord}\\shad{secShad}}}";
             assBody = $"{posTag}{priStyled}\\N{secStyleTag}{secondary}";
         } else if (primary.Length > 0) {
-            if (HasHan(priPlain) || HasKana(priPlain) || !HasLatinOrCyrillic(priPlain)) {
+            if (priIsJa || HasHan(priPlain) || HasKana(priPlain) ||
+                !HasLatinOrCyrillic(priPlain)) {
                 var effZhFs = FitFontSize(priPlain, zhFs, minZhFs, boxW);
-                var priStyled = effZhFs < zhFs ? $"{{\\fs{effZhFs}}}{primary}" : primary;
-                assBody = $"{posTag}{priStyled}";
+                assBody = $"{posTag}{FormatPrimaryCjk(effZhFs)}";
             } else {
                 var effLatFs = FitFontSize(priPlain, monoLatinFs, minMonoLatFs, boxW);
                 assBody =
@@ -125,9 +234,7 @@ public static class SrtAssFormatter {
             }
         } else if (secondary.Length > 0) {
             var effSecFs = FitFontSize(secPlain, secFs, minSecFs, boxW);
-            var secFont = HasHan(secPlain) || HasKana(secPlain)
-                ? AssStyle.PrimaryCjkFontName
-                : AssStyle.SecondaryLatinFontName;
+            var secFont = ResolveSecondaryFont();
             var secStyleTag =
                 $"{{\\fn{secFont}\\fs{effSecFs}\\1c&HDCDCDC&\\3c&H181818&\\bord{secBord}\\shad{secShad}}}";
             assBody = $"{posTag}{secStyleTag}{secondary}";
@@ -278,10 +385,10 @@ public static class SrtAssFormatter {
         return result;
     }
 
-    static (List<string> Primary, List<string> Secondary) PartitionBilingualLines(
-        List<string> lines) {
+    static (List<string> Primary, List<string> Secondary, bool SecondaryIsJapanese)
+        PartitionBilingualLines(List<string> lines, ZhJaLineOrder zhJaOrder) {
         if (lines.Count <= 1) {
-            return (lines, []);
+            return (lines, [], false);
         }
 
         var plains = lines.Select(StripTags).ToList();
@@ -300,7 +407,7 @@ public static class SrtAssFormatter {
                 }
             }
 
-            return (pri, sec);
+            return (pri, sec, false);
         }
 
         // Check Chinese (Han without Kana) + Japanese (contains Kana) bilingual pair
@@ -317,10 +424,19 @@ public static class SrtAssFormatter {
                 }
             }
 
-            return (pri, sec);
+            return (pri, sec, true);
         }
 
-        return (lines, []);
+        // Pure-Kanji 2-line cue inside a document confirmed to be bilingual zh+ja (e.g. "老师！\n先生！")
+        if (zhJaOrder != ZhJaLineOrder.None && lines.Count == 2 && isChineseOnly[0] &&
+            isChineseOnly[1] && !StartsWithSpeakerDash(lines[0]) &&
+            !StartsWithSpeakerDash(lines[1])) {
+            return zhJaOrder == ZhJaLineOrder.ZhFirst
+                ? ([lines[0]], [lines[1]], true)
+                : ([lines[1]], [lines[0]], true);
+        }
+
+        return (lines, [], false);
     }
 
     static readonly Regex LeadingSpeakerDashPattern =
@@ -388,17 +504,19 @@ public static class SrtAssFormatter {
 
     public static List<AssDialogue> MergeDualSrtTracks(List<SrtLine> primaryLines,
         List<SrtLine> secondaryLines, int playResX = AssScriptInfoSection.PreferredPlayResX,
-        int playResY = AssScriptInfoSection.PreferredPlayResY) {
+        int playResY = AssScriptInfoSection.PreferredPlayResY, string? primaryLang = null,
+        string? secondaryLang = null) {
         var priExtracted = primaryLines.OrderBy(l => l.StartTime).Select(l => {
-            var (pri, sec, pos) = ExtractFormattedTiers(l.Text.ToString());
-            return (Start: l.StartTime, End: l.EndTime,
-                Text: pri.Length > 0 ? pri : sec, Pos: pos,
+            var (pri, sec, pos, _) =
+                ExtractFormattedTiers(l.Text.ToString(), primaryLang, ZhJaLineOrder.None);
+            return (Start: l.StartTime, End: l.EndTime, Text: pri.Length > 0 ? pri : sec, Pos: pos,
                 SecParts: new List<string>());
         }).ToList();
 
         var unmatchedSec = new List<(TimeSpan Start, TimeSpan End, string Text, string Pos)>();
         foreach (var sLine in secondaryLines.OrderBy(l => l.StartTime)) {
-            var (sPri, sSec, sPos) = ExtractFormattedTiers(sLine.Text.ToString());
+            var (sPri, sSec, sPos, _) =
+                ExtractFormattedTiers(sLine.Text.ToString(), secondaryLang, ZhJaLineOrder.None);
             var secTxt = sSec.Length > 0 ? sSec : sPri;
             if (secTxt.Length == 0) {
                 continue;
@@ -438,13 +556,13 @@ public static class SrtAssFormatter {
         var outDialogs = new List<AssDialogue>(priExtracted.Count + unmatchedSec.Count);
         foreach (var p in priExtracted) {
             var secCombined = p.SecParts.Count == 0 ? "" : string.Join(" ", p.SecParts);
-            outDialogs.Add(
-                CreateStyledDialogue(p.Start, p.End, p.Text, secCombined, p.Pos, playResX, playResY));
+            outDialogs.Add(CreateStyledDialogue(p.Start, p.End, p.Text, secCombined, p.Pos,
+                playResX, playResY, primaryLang: primaryLang, secondaryLang: secondaryLang));
         }
 
         foreach (var u in unmatchedSec) {
-            outDialogs.Add(
-                CreateStyledDialogue(u.Start, u.End, "", u.Text, u.Pos, playResX, playResY));
+            outDialogs.Add(CreateStyledDialogue(u.Start, u.End, "", u.Text, u.Pos, playResX,
+                playResY, primaryLang: primaryLang, secondaryLang: secondaryLang));
         }
 
         return ResolveSingleLaneOverlaps(outDialogs);

@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.RegularExpressions;
+using Kifa.Subtitle.Ass;
 
 namespace Kifa.Subtitle.Srt;
 
@@ -28,6 +29,9 @@ public class SrtDocument {
             Lines[i].Index = i + 1;
         }
     }
+
+    public List<AssDialogue> ToAss(string? langHint = null)
+        => SrtAssFormatter.FormatSrtDocumentToAss(this, langHint);
 
     public override string ToString() => string.Join("\n\n", Lines) + "\n\n";
 }
