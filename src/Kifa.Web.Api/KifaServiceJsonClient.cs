@@ -125,11 +125,11 @@ public partial class KifaServiceJsonClient<TDataModel> : BaseKifaServiceClient<T
         bool recursive = true, KifaDataOptions? options = null) {
         // No data is gonna change. With no locking, the worst case is data not consistent.
         var prefix = $"{DataFolder}/{ModelId}";
-        if (!TDataModel.HasHierarchicalIds && !string.IsNullOrEmpty(folder)) {
+        if (!string.IsNullOrEmpty(folder)) {
             var singlePath = GetPath(folder);
             if (File.Exists(singlePath)) {
                 Logger.Trace($"{singlePath} is actually a file. Return one element instead.");
-                var data = Get(folder, options);
+                var data = Get(ReadStoredId(singlePath) ?? folder, options);
                 return data == null
                     ? new SortedDictionary<string, TDataModel>(StringComparer.Ordinal)
                     : new SortedDictionary<string, TDataModel>(StringComparer.Ordinal) {
@@ -140,13 +140,6 @@ public partial class KifaServiceJsonClient<TDataModel> : BaseKifaServiceClient<T
 
         var subFolder = $"{prefix}/{folder.Trim('/')}";
         var virtualItemPrefix = $"{prefix}{DataModel.VirtualLinkPrefix}";
-        if (TDataModel.HasHierarchicalIds && File.Exists(subFolder + ".json")) {
-            Logger.Trace($"{subFolder} is actually a file. Return one element instead.");
-            var data = Get(subFolder[prefix.Length..], options);
-            return new SortedDictionary<string, TDataModel>(StringComparer.Ordinal) {
-                { data.Id, data }
-            };
-        }
 
         if (!Directory.Exists(subFolder)) {
             return new SortedDictionary<string, TDataModel>(StringComparer.Ordinal);
@@ -412,7 +405,7 @@ public partial class KifaServiceJsonClient<TDataModel> : BaseKifaServiceClient<T
     TDataModel? Retrieve(string id, bool allowPartial, out bool recovered,
         IReadOnlyCollection<string>? fields = null) {
         Logger.Trace($"Get {ModelId}/{id}");
-        var data = Read(id, checkId: true, language: null, allowPartial: allowPartial,
+        var data = Read(id, language: null, allowPartial: allowPartial,
             recovered: out recovered, fields: fields);
         if (data == null) {
             return null;
@@ -420,7 +413,7 @@ public partial class KifaServiceJsonClient<TDataModel> : BaseKifaServiceClient<T
 
         if (data.Metadata?.Linking?.Target != null) {
             var target = data.Metadata.Linking.Target;
-            data = Read(target, checkId: true, language: null, allowPartial: allowPartial,
+            data = Read(target, language: null, allowPartial: allowPartial,
                 recovered: out recovered, fields: fields);
             if (data == null ||
                 (data.Metadata?.Linking?.Links?.Contains(id) != true &&
@@ -946,12 +939,12 @@ public partial class KifaServiceJsonClient<TDataModel> : BaseKifaServiceClient<T
             _ => KifaJsonSerializerSettings.ForFields(typeof(TDataModel), included));
     }
 
-    TDataModel? Read(string id, bool checkId = true, Language? language = null,
+    TDataModel? Read(string id, Language? language = null,
         IReadOnlyCollection<string>? fields = null, JsonSerializerSettings? jsonSettings = null)
-        => Read(id, checkId, language, allowPartial: false, out _, fields: fields,
+        => Read(id, language, allowPartial: false, out _, fields: fields,
             jsonSettings: jsonSettings);
 
-    TDataModel? Read(string id, bool checkId, Language? language, bool allowPartial,
+    TDataModel? Read(string id, Language? language, bool allowPartial,
         out bool recovered, IReadOnlyCollection<string>? fields = null,
         JsonSerializerSettings? jsonSettings = null) {
         recovered = false;
@@ -978,9 +971,7 @@ public partial class KifaServiceJsonClient<TDataModel> : BaseKifaServiceClient<T
                 recovered = true;
             }
 
-            if (checkId || !TDataModel.HasHierarchicalIds
-                    ? data.Id != id
-                    : data.Id?.Trim('/') != id.Trim('/')) {
+            if (data.Id != id) {
                 throw new DataCorruptedException(
                     $"Data ID {data.Id} does not match requested ID {id}.");
             }
@@ -1114,10 +1105,6 @@ public partial class KifaServiceJsonClient<TDataModel> : BaseKifaServiceClient<T
     }
 
     void AssertNoPathCollision(string id) {
-        if (TDataModel.HasHierarchicalIds) {
-            return;
-        }
-
         var jsonPath = GetPath(id);
         if (!File.Exists(jsonPath)) {
             return;
@@ -1270,9 +1257,7 @@ public partial class KifaServiceJsonClient<TDataModel> : BaseKifaServiceClient<T
             }
 
             var data = rawData.FromJson<TDataModel>().Checked();
-            if (!TDataModel.HasHierarchicalIds
-                    ? data.Id != translationId
-                    : data.Id?.Trim('/') != translationId.Trim('/')) {
+            if (data.Id != translationId) {
                 throw new DataCorruptedException(
                     $"Translation data ID {data.Id} does not match requested ID {translationId}.");
             }
